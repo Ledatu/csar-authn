@@ -26,11 +26,14 @@ jobs:
     env:
       AUDIT_TEST_DATABASE_URL: postgres://fixture:fixture-only@127.0.0.1:5432/csar_audit_test?sslmode=disable
       CSAR_TEST_DSN: postgres://fixture:fixture-only@127.0.0.1:5432/csar_audit_test?sslmode=disable
+      AUTHN_TEST_DATABASE_URL: postgres://fixture:fixture-only@127.0.0.1:5432/csar_authn_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.11"
+      - name: Create login removal fixture database
+        run: docker exec "${{ job.services.postgres.id }}" createdb -U fixture csar_authn_test
       - run: go build ./...
       - run: go test ./... -race -count=1
       - uses: golangci/golangci-lint-action@v7
