@@ -113,6 +113,16 @@ management requires the owner's direct session; revocation closes grant/proofs.
 - Optional authz integration is used for permissions/admin flows, and audit events are sent through the router-backed audit client when configured.
 
 ## Critical Flows
+
+- Provider unlinking, exact email removal and passkey deletion must leave at
+  least one non-Telegram login method. Passkeys count; Telegram does not. The
+  PostgreSQL store locks the user first, deletes within the transaction and
+  checks the remaining identities before commit, rolling back unsafe removals.
+  Provider-wide deletion is checked against all records removed. The existing
+  `ErrLastLoginMethod` wire message is retained for client compatibility.
+  `AUTHN_TEST_DATABASE_URL` runs the regression matrix and concurrent removal
+  tests against an isolated localhost `csar_authn_test` database; CI provisions
+  this fixture alongside the existing audit test database.
 - OAuth login and callback handling.
 - Session issuance, refresh, logout, and JWKS publication.
 - STS token exchange and replay protection.

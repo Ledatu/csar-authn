@@ -411,19 +411,6 @@ func (s *Store) DeleteOAuthAccount(ctx context.Context, provider string, userID 
 		return fmt.Errorf("lock user for oauth delete: %w", err)
 	}
 
-	var loginMethodCount int
-	if err := tx.QueryRow(ctx,
-		`SELECT
-		   (SELECT COUNT(*) FROM oauth_accounts WHERE user_id = $1) +
-		   (SELECT COUNT(*) FROM passkeys WHERE user_id = $1)`,
-		userID,
-	).Scan(&loginMethodCount); err != nil {
-		return fmt.Errorf("count login methods before oauth delete: %w", err)
-	}
-	if loginMethodCount <= 1 {
-		return store.ErrLastLoginMethod
-	}
-
 	tag, err := tx.Exec(ctx,
 		`DELETE FROM oauth_accounts WHERE provider = $1 AND user_id = $2`,
 		provider, userID,
@@ -433,6 +420,10 @@ func (s *Store) DeleteOAuthAccount(ctx context.Context, provider string, userID 
 	}
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
+	}
+
+	if err := requireNonTelegramLogin(ctx, tx, userID); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -453,25 +444,6 @@ func (s *Store) DeleteEmailOAuthAccount(ctx context.Context, userID uuid.UUID, e
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var accountUserID uuid.UUID
-	if err := tx.QueryRow(ctx,
-		`SELECT user_id
-		   FROM oauth_accounts
-		  WHERE provider = $1
-		    AND lower(provider_user_id) = lower($2)
-		  FOR UPDATE`,
-		store.EmailProvider,
-		email,
-	).Scan(&accountUserID); err != nil {
-		if pgutil.IsNotFound(err) {
-			return store.ErrNotFound
-		}
-		return fmt.Errorf("lock email oauth account: %w", err)
-	}
-	if accountUserID != userID {
-		return store.ErrNotFound
-	}
-
 	var primaryEmail string
 	if err := tx.QueryRow(ctx,
 		`SELECT COALESCE(email, '') FROM users WHERE id = $1 FOR UPDATE`,
@@ -481,19 +453,6 @@ func (s *Store) DeleteEmailOAuthAccount(ctx context.Context, userID uuid.UUID, e
 			return store.ErrNotFound
 		}
 		return fmt.Errorf("lock user for email oauth delete: %w", err)
-	}
-
-	var loginMethodCount int
-	if err := tx.QueryRow(ctx,
-		`SELECT
-		   (SELECT COUNT(*) FROM oauth_accounts WHERE user_id = $1) +
-		   (SELECT COUNT(*) FROM passkeys WHERE user_id = $1)`,
-		userID,
-	).Scan(&loginMethodCount); err != nil {
-		return fmt.Errorf("count login methods before email oauth delete: %w", err)
-	}
-	if loginMethodCount <= 1 {
-		return store.ErrLastLoginMethod
 	}
 
 	tag, err := tx.Exec(ctx,
@@ -510,6 +469,10 @@ func (s *Store) DeleteEmailOAuthAccount(ctx context.Context, userID uuid.UUID, e
 	}
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
+	}
+
+	if err := requireNonTelegramLogin(ctx, tx, userID); err != nil {
+		return err
 	}
 
 	if strings.EqualFold(primaryEmail, email) {

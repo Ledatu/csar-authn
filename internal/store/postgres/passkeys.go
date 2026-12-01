@@ -138,19 +138,6 @@ func (s *Store) DeletePasskey(ctx context.Context, passkeyID, userID uuid.UUID) 
 		return fmt.Errorf("lock user for passkey delete: %w", err)
 	}
 
-	var loginMethodCount int
-	if err := tx.QueryRow(ctx,
-		`SELECT
-		   (SELECT COUNT(*) FROM oauth_accounts WHERE user_id = $1) +
-		   (SELECT COUNT(*) FROM passkeys WHERE user_id = $1)`,
-		userID,
-	).Scan(&loginMethodCount); err != nil {
-		return fmt.Errorf("count login methods before passkey delete: %w", err)
-	}
-	if loginMethodCount <= 1 {
-		return store.ErrLastLoginMethod
-	}
-
 	tag, err := tx.Exec(ctx,
 		`DELETE FROM passkeys WHERE id = $1 AND user_id = $2`,
 		passkeyID, userID,
@@ -160,6 +147,10 @@ func (s *Store) DeletePasskey(ctx context.Context, passkeyID, userID uuid.UUID) 
 	}
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
+	}
+
+	if err := requireNonTelegramLogin(ctx, tx, userID); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

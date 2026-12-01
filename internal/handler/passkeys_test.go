@@ -72,7 +72,7 @@ func TestDeletePasskey_RejectsLastLoginMethod(t *testing.T) {
 	}
 }
 
-func TestDeletePasskey_AllowsDeleteWhenAnotherMethodExists(t *testing.T) {
+func TestDeletePasskey_AllowsDeleteWhenAnotherNonTelegramMethodExists(t *testing.T) {
 	kp, err := jwtx.GenerateKeyPair("EdDSA")
 	if err != nil {
 		t.Fatal(err)
@@ -91,8 +91,8 @@ func TestDeletePasskey_AllowsDeleteWhenAnotherMethodExists(t *testing.T) {
 		DisplayName: "Multi Method",
 	})
 	if err := st.CreateOAuthAccount(context.Background(), &store.OAuthAccount{
-		Provider:       "telegram",
-		ProviderUserID: "tg-1",
+		Provider:       "yandex",
+		ProviderUserID: "ya-1",
 		UserID:         userID,
 	}); err != nil {
 		t.Fatal(err)
