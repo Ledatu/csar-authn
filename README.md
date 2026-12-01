@@ -246,6 +246,20 @@ these PRs have not yet been released. No production DSN is accepted by tests.
 
 ## Email OTP delivery
 
+Unlinking an email, OAuth provider or passkey must leave at least one
+non-Telegram login method: another email, another OAuth provider, or a passkey.
+Telegram links do not satisfy this requirement. Rejected removals retain the
+existing `cannot remove the last login method` HTTP 400 response. This also
+applies when one provider unlink removes multiple identities. Legacy accounts
+with only Telegram must add an independent method before removing a link.
+
+The removal-policy and concurrent-removal regressions run against both the mock
+store and PostgreSQL. To include native coverage locally, set
+`AUTHN_TEST_DATABASE_URL` to an isolated localhost database named
+`csar_authn_test` (for example,
+`postgres://postgres@127.0.0.1:55572/csar_authn_test?sslmode=disable`) and run
+`go test ./... -count=1`. Each case creates and cleans up its own schema.
+
 Email OTP supports Yandex Cloud Postbox and Selectel Mail Service. Existing
 `email_otp.postbox` settings keep selecting Postbox. To select Selectel, remove
 that block and configure:

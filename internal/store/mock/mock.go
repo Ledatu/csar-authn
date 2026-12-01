@@ -283,27 +283,42 @@ func (s *Store) UpdateOAuthAccount(_ context.Context, acct *store.OAuthAccount) 
 func (s *Store) DeleteOAuthAccount(_ context.Context, provider string, userID uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	loginMethods := 0
+	var keys []string
+	removedNonTelegram := 0
+	for key, account := range s.accounts {
+		if account.UserID == userID && account.Provider == provider {
+			keys = append(keys, key)
+			if provider != "telegram" {
+				removedNonTelegram++
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return store.ErrNotFound
+	}
+	if s.nonTelegramLoginCountLocked(userID)-removedNonTelegram < 1 {
+		return store.ErrLastLoginMethod
+	}
+	for _, key := range keys {
+		delete(s.accounts, key)
+	}
+	return nil
+}
+
+// nonTelegramLoginCountLocked requires s.mu. Passkeys remain independent of Telegram.
+func (s *Store) nonTelegramLoginCountLocked(userID uuid.UUID) int {
+	count := 0
 	for _, account := range s.accounts {
-		if account.UserID == userID {
-			loginMethods++
+		if account.UserID == userID && account.Provider != "telegram" {
+			count++
 		}
 	}
 	for _, passkey := range s.passkeys {
 		if passkey.UserID == userID {
-			loginMethods++
+			count++
 		}
 	}
-	if loginMethods <= 1 {
-		return store.ErrLastLoginMethod
-	}
-	for key, a := range s.accounts {
-		if a.Provider == provider && a.UserID == userID {
-			delete(s.accounts, key)
-			return nil
-		}
-	}
-	return store.ErrNotFound
+	return count
 }
 
 func (s *Store) DeleteEmailOAuthAccount(_ context.Context, userID uuid.UUID, email string) error {
@@ -321,18 +336,7 @@ func (s *Store) DeleteEmailOAuthAccount(_ context.Context, userID uuid.UUID, ema
 		return store.ErrNotFound
 	}
 
-	loginMethods := 0
-	for _, account := range s.accounts {
-		if account.UserID == userID {
-			loginMethods++
-		}
-	}
-	for _, passkey := range s.passkeys {
-		if passkey.UserID == userID {
-			loginMethods++
-		}
-	}
-	if loginMethods <= 1 {
+	if s.nonTelegramLoginCountLocked(userID) <= 1 {
 		return store.ErrLastLoginMethod
 	}
 
@@ -517,23 +521,12 @@ func (s *Store) GetPasskeyByCredentialID(_ context.Context, credentialID []byte)
 func (s *Store) DeletePasskey(_ context.Context, passkeyID, userID uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	loginMethods := 0
-	for _, account := range s.accounts {
-		if account.UserID == userID {
-			loginMethods++
-		}
-	}
-	for _, passkey := range s.passkeys {
-		if passkey.UserID == userID {
-			loginMethods++
-		}
-	}
-	if loginMethods <= 1 {
-		return store.ErrLastLoginMethod
-	}
 	passkey, ok := s.passkeys[passkeyID]
 	if !ok || passkey.UserID != userID {
 		return store.ErrNotFound
+	}
+	if s.nonTelegramLoginCountLocked(userID) <= 1 {
+		return store.ErrLastLoginMethod
 	}
 	delete(s.passkeys, passkeyID)
 	return nil

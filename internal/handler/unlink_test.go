@@ -54,6 +54,7 @@ func TestUnlinkProvider_AuditRecorded(t *testing.T) {
 	for _, acct := range []*store.OAuthAccount{
 		{Provider: "telegram", ProviderUserID: "tg-1", UserID: userID},
 		{Provider: "yandex", ProviderUserID: "ya-1", UserID: userID},
+		{Provider: store.EmailProvider, ProviderUserID: "unlink@test.com", UserID: userID, Email: "unlink@test.com", EmailVerified: true},
 	} {
 		if err := st.CreateOAuthAccount(context.Background(), acct); err != nil {
 			t.Fatal(err)
@@ -79,8 +80,8 @@ func TestUnlinkProvider_AuditRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Fatalf("expected 1 linked account after unlink, got %d", count)
+	if count != 2 {
+		t.Fatalf("expected 2 linked accounts after unlink, got %d", count)
 	}
 
 	events := auditSt.Events()
@@ -285,5 +286,67 @@ func TestUnlinkProvider_RejectsLastLoginMethod(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUnlink_RejectsLastNonTelegramMethod(t *testing.T) {
+	for _, method := range []string{"email", "yandex", "passkey"} {
+		t.Run(method, func(t *testing.T) {
+			kp, err := jwtx.GenerateKeyPair("EdDSA")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sm := session.NewManager(kp, config.JWTConfig{Issuer: "test", Audience: "test", TTL: authnconfig.NewDuration(time.Hour)})
+			st := mock.New()
+			auditSt := &mockAuditRecorder{}
+			h := &Handler{store: st, sessionMgr: sm, auditRecorder: auditSt, logger: slog.Default()}
+			h.cfg.Store(&config.Config{Cookie: config.CookieConfig{Name: "session"}})
+			userID := uuid.New()
+			st.SeedUser(&store.User{ID: userID, Email: "first@example.com"})
+			ctx := context.Background()
+			if err := st.CreateOAuthAccount(ctx, &store.OAuthAccount{Provider: "telegram", ProviderUserID: "tg", UserID: userID}); err != nil {
+				t.Fatal(err)
+			}
+			var req *http.Request
+			switch method {
+			case "email", "yandex":
+				if err := st.CreateOAuthAccount(ctx, &store.OAuthAccount{Provider: method, ProviderUserID: "first@example.com", UserID: userID}); err != nil {
+					t.Fatal(err)
+				}
+				if method == "email" {
+					req = httptest.NewRequest(http.MethodDelete, "/auth/me/emails", strings.NewReader(`{"email":"first@example.com"}`))
+				} else {
+					req = httptest.NewRequest(http.MethodDelete, "/auth/providers/yandex", nil)
+					req.SetPathValue("provider", method)
+				}
+			case "passkey":
+				key := &store.Passkey{ID: uuid.New(), UserID: userID, CredentialID: []byte("test-key")}
+				if err := st.CreatePasskey(ctx, key); err != nil {
+					t.Fatal(err)
+				}
+				req = httptest.NewRequest(http.MethodDelete, "/auth/passkeys/"+key.ID.String(), nil)
+				req.SetPathValue("passkey_id", key.ID.String())
+			}
+			token, err := sm.IssueToken(userID.String(), "first@example.com", "Test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			switch method {
+			case "email":
+				h.handleDeleteMeEmail(w, req)
+			case "yandex":
+				h.handleUnlinkProvider(w, req)
+			case "passkey":
+				h.handleDeletePasskey(w, req)
+			}
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "cannot remove the last login method") {
+				t.Fatalf("expected existing policy error, got %d: %s", w.Code, w.Body.String())
+			}
+			if len(auditSt.Events()) != 0 {
+				t.Fatal("rejected unlink emitted a success audit event")
+			}
+		})
 	}
 }
