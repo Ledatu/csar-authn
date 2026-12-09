@@ -19,6 +19,7 @@ import (
 	"github.com/ledatu/csar-core/gatewayctx"
 	"github.com/ledatu/csar-core/httpx"
 	"github.com/ledatu/csar-core/stsclient"
+	"golang.org/x/time/rate"
 )
 
 type credentialTrust struct {
@@ -26,12 +27,14 @@ type credentialTrust struct {
 	peer string
 }
 type credentialIssuer struct {
-	h         *Handler
-	cfg       authnconfig.CredentialConfig
-	store     store.GenericCredentialStore
-	decisions *stsclient.RouterClient
-	trust     map[string]credentialTrust
-	clients   *publicOAuthClients
+	h             *Handler
+	cfg           authnconfig.CredentialConfig
+	store         store.GenericCredentialStore
+	decisions     *stsclient.RouterClient
+	trust         map[string]credentialTrust
+	clients       *publicOAuthClients
+	preRegistered map[string]store.OAuthClient
+	auditFailures *rate.Limiter
 }
 
 // RegisterCredentials is startup-only. No endpoint is registered before all
@@ -55,7 +58,7 @@ func (h *Handler) RegisterCredentials(mux *http.ServeMux, listener *tls.Config, 
 	if err := json.Unmarshal(raw, &owned); err != nil {
 		return err
 	}
-	u := &credentialIssuer{h: h, cfg: owned, store: st, decisions: decisions, trust: make(map[string]credentialTrust)}
+	u := &credentialIssuer{h: h, cfg: owned, store: st, decisions: decisions, trust: make(map[string]credentialTrust), auditFailures: rate.NewLimiter(10, 10)}
 	for _, policy := range owned.TrustPolicies {
 		ca, err := h.registerRouterTrust(policy.CAFile, policy.PeerCN, listener)
 		if err != nil {
@@ -73,7 +76,7 @@ func (h *Handler) RegisterCredentials(mux *http.ServeMux, listener *tls.Config, 
 	mux.HandleFunc("POST /internal/credentials/v2/introspect", u.bound(u.introspect))
 	mux.HandleFunc("POST /svc/credentials/inspect", u.bound(u.inspect))
 	mux.HandleFunc("POST /svc/credentials/evaluate", u.bound(u.evaluate))
-	mux.HandleFunc("POST /oauth/credentials/authorize", u.bound(u.beginAuthorization))
+	mux.HandleFunc("POST /oauth/credentials/authorize", u.bound(u.auditPublicOAuth("authorization", u.beginAuthorization)))
 	mux.HandleFunc("GET /oauth/credentials/requests/{request_id}", u.bound(u.authorizationInfo))
 	mux.HandleFunc("POST /oauth/credentials/approve", u.bound(u.approveAuthorization))
 	mux.HandleFunc("POST /oauth/credentials/token", u.bound(u.token))

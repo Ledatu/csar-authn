@@ -68,10 +68,14 @@ func (d *publicOAuthClients) cached(ctx context.Context, key, id string) (store.
 
 func (d *publicOAuthClients) resolve(ctx context.Context, id string) (store.OAuthClient, error) {
 	if strings.HasPrefix(id, "dcr_") {
-		return d.store.OAuthClient(ctx, id)
+		c, err := d.store.OAuthClient(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return c, clientFailure(err, "client_unregistered", 0)
+		}
+		return c, err
 	}
 	if !validOAuthMetadataURL(id) {
-		return store.OAuthClient{}, errOAuthClientMetadata
+		return store.OAuthClient{}, clientFailure(errOAuthClientMetadata, "client_id_invalid", 0)
 	}
 	key := "authn:mcp:metadata:" + hashValue(id)
 	if c, ok, err := d.cached(ctx, key, id); err != nil || ok {
@@ -136,18 +140,24 @@ func (d *publicOAuthClients) fetch(ctx context.Context, key, id string) (store.O
 	req.Header.Set("Accept", "application/json")
 	resp, err := d.http.Do(req)
 	if err != nil {
-		if errors.Is(err, clientx.ErrNonPublicDestination) {
-			return store.OAuthClient{}, errOAuthClientMetadata
+		if errors.Is(err, clientx.ErrPublicRedirect) {
+			return store.OAuthClient{}, clientFailure(errOAuthClientMetadata, "metadata_redirect", 0)
 		}
-		return store.OAuthClient{}, errOAuthClientUnavailable
+		if errors.Is(err, clientx.ErrNonPublicDestination) {
+			return store.OAuthClient{}, clientFailure(errOAuthClientMetadata, "metadata_destination_rejected", 0)
+		}
+		return store.OAuthClient{}, clientFailure(errOAuthClientUnavailable, "metadata_fetch_unavailable", 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500 {
-		return store.OAuthClient{}, errOAuthClientUnavailable
+		return store.OAuthClient{}, clientFailure(errOAuthClientUnavailable, "metadata_http_unavailable", resp.StatusCode)
 	}
-	if resp.StatusCode != http.StatusOK || media != "application/json" && (!strings.HasPrefix(media, "application/") || !strings.HasSuffix(media, "+json")) {
-		return store.OAuthClient{}, errOAuthClientMetadata
+	if resp.StatusCode != http.StatusOK {
+		return store.OAuthClient{}, clientFailure(errOAuthClientMetadata, "metadata_http_status", resp.StatusCode)
+	}
+	if media != "application/json" && (!strings.HasPrefix(media, "application/") || !strings.HasSuffix(media, "+json")) {
+		return store.OAuthClient{}, clientFailure(errOAuthClientMetadata, "metadata_content_type", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
 	if err != nil {
@@ -155,7 +165,7 @@ func (d *publicOAuthClients) fetch(ctx context.Context, key, id string) (store.O
 	}
 	c, err := decodeOAuthClient(raw, id)
 	if err != nil {
-		return c, err
+		return c, clientFailure(err, "metadata_invalid", resp.StatusCode)
 	}
 	if ttl := publicMetadataTTL(resp.Header, time.Now()); ttl > 0 {
 		// Store only validated, normalized metadata; errors and malformed documents
@@ -233,36 +243,39 @@ func publicMetadataTTL(header http.Header, now time.Time) time.Duration {
 func (d *publicOAuthClients) registerClient(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := d.admit(r.Context(), "mcp.registration", requestPeer(r), 100, time.Hour); err != nil {
-		publicClientError(w, err)
+		publicClientError(w, r, err)
 		return
 	}
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	r.Body = http.MaxBytesReader(w, r.Body, 65536)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil || media != "application/json" {
+		noteOAuthFailure(r, "registration_request_invalid", 0)
 		oauthError(w, 400, "invalid_client_metadata")
 		return
 	}
 	c, err := decodeOAuthClient(raw, "")
 	if err != nil {
+		noteOAuthFailure(r, "registration_metadata_invalid", 0)
 		oauthError(w, 400, "invalid_client_metadata")
 		return
 	}
 	canonical, err := json.Marshal(c)
 	if err != nil {
-		publicClientError(w, err)
+		publicClientError(w, r, err)
 		return
 	}
 	c.ClientID, c.IssuedAt = "dcr_"+randomToken(), time.Now().Unix()
 	c, err = d.store.RegisterOAuthClient(r.Context(), c, hashValue(string(canonical)), 4096)
 	if err != nil {
-		publicClientError(w, err)
+		publicClientError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, c)
 }
 
-func publicClientError(w http.ResponseWriter, err error) {
+func publicClientError(w http.ResponseWriter, r *http.Request, err error) {
+	noteOAuthClientError(r, err)
 	var exceeded *usagebudget.Exceeded
 	switch {
 	case errors.As(err, &exceeded):

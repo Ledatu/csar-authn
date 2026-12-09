@@ -94,7 +94,9 @@ func (f *publicCredentialFixture) mutate(t *testing.T, path string, body any, br
 	return w
 }
 func TestPublicOAuthCIMDConsentTokenAndRefreshPG(t *testing.T) {
-	f := newPublicCredentialFixture(t)
+	runPublicOAuthConsentTokenAndRefreshPG(t, newPublicCredentialFixture(t))
+}
+func runPublicOAuthConsentTokenAndRefreshPG(t *testing.T, f *publicCredentialFixture) {
 	id, browser := f.start(t)
 	request, err := f.st.CredentialAuthorization(t.Context(), id, hashValue(browser.Value))
 	if err != nil || request.ClientBinding.Version != 2 || request.ClientBinding.ClientName != "Self-declared app" || request.ClientBinding.Resource != "https://workspace.example.test/" {
@@ -300,6 +302,7 @@ func TestPublicOAuthRejectsAmbiguousAuthorizeInputPG(t *testing.T) {
 
 func TestPublicOAuthStartupIsAtomicAndOwnsPolicyPG(t *testing.T) {
 	f := newPublicCredentialFixture(t)
+	f.u.cfg.PublicOAuth.PreRegisteredClients = []authnconfig.CredentialOAuthClient{claudeRegistration()}
 	f.u.h.Config().Credentials = &f.u.cfg
 	listener := &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool()}
 	mux := http.NewServeMux()
@@ -315,6 +318,7 @@ func TestPublicOAuthStartupIsAtomicAndOwnsPolicyPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.u.cfg.PublicOAuth.AuthorizationEndpoint = "https://mutated.example.test/authorize"
+	f.u.cfg.PublicOAuth.PreRegisteredClients[0].RedirectURIs[0] = "https://mutated.example.test/callback"
 	r := httptest.NewRequest("GET", "/oauth/credentials/metadata", nil)
 	r.TLS = f.tls
 	w = httptest.NewRecorder()
@@ -327,5 +331,17 @@ func TestPublicOAuthStartupIsAtomicAndOwnsPolicyPG(t *testing.T) {
 	mux.ServeHTTP(w, r)
 	if w.Code != 403 {
 		t.Fatal("feature ingress bypassed", w.Code)
+	}
+	events := f.u.h.auditRecorder.(*mockAuditRecorder).Events()
+	if len(events) != 1 || events[0].Action != "credentials.oauth.discovery_failed" || events[0].Actor != "anonymous" || events[0].RequestID != w.Header().Get("X-Request-ID") {
+		t.Fatal("pre-login ingress failure was not audited safely", events)
+	}
+	q := url.Values{"response_type": {"code"}, "client_id": {claudeClientID}, "redirect_uri": {claudeCallback}, "scope": {"facts:read"}, "resource": {"https://workspace.example.test/"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(strings.Repeat("A", 43))}, "code_challenge_method": {"S256"}}
+	r = httptest.NewRequest("GET", "/oauth/credentials/authorize?"+q.Encode(), nil)
+	r.TLS = f.tls
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusSeeOther {
+		t.Fatal("registered route lost its owned client metadata", w.Code, w.Body)
 	}
 }

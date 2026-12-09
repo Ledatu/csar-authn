@@ -71,6 +71,9 @@ func (u *credentialIssuer) registerPublicOAuth(mux *http.ServeMux, options []Pub
 	if !u.publicEnabled() {
 		return nil
 	}
+	if err := u.loadPreRegisteredClients(); err != nil {
+		return err
+	}
 	if len(options) > 1 {
 		return errors.New("ambiguous public OAuth dependencies")
 	}
@@ -83,10 +86,10 @@ func (u *credentialIssuer) registerPublicOAuth(mux *http.ServeMux, options []Pub
 		if err != nil {
 			return err
 		}
-		mux.HandleFunc("POST /oauth/credentials/register", u.bound(u.publicIngress(u.clients.registerClient)))
+		mux.HandleFunc("POST /oauth/credentials/register", u.bound(u.auditPublicOAuth("registration", u.publicIngress(u.clients.registerClient))))
 	}
-	mux.HandleFunc("GET /oauth/credentials/metadata", u.bound(u.publicIngress(u.publicMetadata)))
-	mux.HandleFunc("GET /oauth/credentials/authorize", u.bound(u.publicAuthorize))
+	mux.HandleFunc("GET /oauth/credentials/metadata", u.bound(u.auditPublicOAuth("discovery", u.publicIngress(u.publicMetadata))))
+	mux.HandleFunc("GET /oauth/credentials/authorize", u.bound(u.auditPublicOAuth("authorization", u.publicAuthorize)))
 	mux.HandleFunc("POST /oauth/credentials/deny", u.bound(u.denyAuthorization))
 	return nil
 }
@@ -141,6 +144,12 @@ func (u *credentialIssuer) publicAuthorize(w http.ResponseWriter, r *http.Reques
 	u.startAuthorization(w, r, &in, true)
 }
 func (u *credentialIssuer) resolvePublicClient(r *http.Request, id string) (store.OAuthClient, error) {
+	if c, ok := u.preRegistered[id]; ok {
+		c.RedirectURIs = slices.Clone(c.RedirectURIs)
+		c.GrantTypes = slices.Clone(c.GrantTypes)
+		c.ResponseTypes = slices.Clone(c.ResponseTypes)
+		return c, nil
+	}
 	if u.clients != nil {
 		return u.clients.resolve(r.Context(), id)
 	}
