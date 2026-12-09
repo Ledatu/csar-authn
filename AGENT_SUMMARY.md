@@ -1,3 +1,15 @@
+## Exact CIMD pre-registration and anonymous OAuth error audit — source only
+
+Optional operator-reviewed `credentials.public_oauth.pre_registered_clients`
+uses the existing metadata decoder and exact client-ID lookup before dynamic
+resolution. Owned metadata copies keep the original consent/callback/PKCE flow;
+no DB/Redis schema, SSRF, redirect or permission bypass. Compatible Core is required.
+Public pre-login failures reuse the existing audit recorder with anonymous
+attribution, safe reason/status/request ID and optional hashed client ID. Local
+and existing shared Redis emission bounds prevent unauthenticated audit flooding;
+no raw OAuth material is recorded and no response policy depends on audit success.
+Production activation requires compatible receiver/config rollout separately.
+
 ## Obsolete MCP retirement — source only, November 26
 
 The old MCP OAuth/manual/consent/discovery/proof handlers and static-client

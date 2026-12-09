@@ -65,6 +65,7 @@ func (u *credentialIssuer) startAuthorization(w http.ResponseWriter, r *http.Req
 	}
 	challenge, err := base64.RawURLEncoding.Strict().DecodeString(in.Challenge)
 	if err != nil || len(challenge) != 32 {
+		noteOAuthFailure(r, "pkce_invalid", 0)
 		credentialError(w, 400)
 		return
 	}
@@ -75,17 +76,23 @@ func (u *credentialIssuer) startAuthorization(w http.ResponseWriter, r *http.Req
 		}
 		if u.clients != nil {
 			if err := u.clients.admit(r.Context(), "mcp.authorization", requestPeer(r), 600, time.Minute); err != nil {
-				publicClientError(w, err)
+				publicClientError(w, r, err)
 				return
 			}
 		}
 	}
 	client, err := u.resolvePublicClient(r, in.ClientID)
 	if err != nil {
-		publicClientError(w, err)
+		publicClientError(w, r, err)
 		return
 	}
-	if client.ClientID != in.ClientID || client.AuthMethod != "none" || !slices.Contains(client.GrantTypes, "authorization_code") || !slices.Contains(client.ResponseTypes, "code") || !publicOAuthRedirectAllowed(client, in.RedirectURI) {
+	if !publicOAuthRedirectAllowed(client, in.RedirectURI) {
+		noteOAuthFailure(r, "redirect_uri_mismatch", 0)
+		credentialError(w, 400)
+		return
+	}
+	if client.ClientID != in.ClientID || client.AuthMethod != "none" || !slices.Contains(client.GrantTypes, "authorization_code") || !slices.Contains(client.ResponseTypes, "code") {
+		noteOAuthFailure(r, "client_capabilities_invalid", 0)
 		credentialError(w, 400)
 		return
 	}

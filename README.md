@@ -483,3 +483,37 @@ their current owner policy. Authz failure denies new authority; owner denial and
 revocation, plus spent-refresh family revocation, remain available. Admission
 never extends or rewrites an existing grant. Deploy only with the matching Core
 loader/helper and explicitly reviewed per-service Authz capabilities.
+
+## Pre-registered public OAuth clients and pre-login failures
+
+`credentials.public_oauth.pre_registered_clients` is an explicit operator-reviewed
+registry of exact HTTPS CIMD identifiers. Registration is checked at startup with
+the same metadata decoder as fetched documents. Resolution uses an owned copy of
+the configured metadata before considering dynamic admission. Removing an entry
+returns that identifier to the protected dynamic path on restart; it does not
+transfer or widen existing consent. All existing callback, PKCE, profile, scope,
+namespace, resource, browser and owner permission checks still apply.
+
+Use the exact original client identifier, an explicitly reviewed name, exact HTTPS
+redirect URIs, `token_endpoint_auth_method: none`, `response_types: [code]`, and
+`grant_types: [authorization_code]` with optional `refresh_token`. No client secret,
+network redirect, wildcard domain or arbitrary request-supplied metadata is trusted.
+The initial Claude record in deployment config uses the published CIMD identifier
+and the callback documented by [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+This is operator pre-registration under [CIMD section 9.2](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-9.2),
+not a claim that Claude's currently redirecting URL returned a validated document.
+
+Public OAuth authorization, registration and discovery failures use the existing
+audit recorder with an anonymous actor, fixed endpoint category, HTTP status, safe
+reason enum, bounded upstream status, optional SHA256 client-ID reference and a
+validated/generated request ID. Cookies, authorization headers, raw client and
+callback URLs, state, PKCE, authorization codes and tokens are never recorded.
+Auditing is best-effort through the existing asynchronous recorder. A 10/s local
+burst-limited guard and the existing Redis admission primitive (600/min globally,
+300/min per socket peer) bound failure-event amplification independently of HTTP
+admission. Suppression or audit unavailability does not change OAuth responses.
+No successful authorization event or grant is fabricated for a failed attempt.
+
+Deploy a compatible Core schema/helper and Authn receiver before publishing a
+configuration containing this new registry. Runtime policy remains startup-only;
+source merge is not a production activation.
