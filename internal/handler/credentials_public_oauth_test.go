@@ -25,8 +25,10 @@ import (
 
 type publicCredentialFixture struct {
 	*credentialFixture
-	cache    *redis.Client
-	clientID string
+	cache              *redis.Client
+	clientID           string
+	expectedClientName string
+	callbackURI        string
 }
 
 func newPublicCredentialFixture(t *testing.T) *publicCredentialFixture {
@@ -55,9 +57,15 @@ func newPublicCredentialFixture(t *testing.T) *publicCredentialFixture {
 	}
 	return &publicCredentialFixture{credentialFixture: f, cache: cache, clientID: "https://client.example.test/id"}
 }
+func (f *publicCredentialFixture) callback() string {
+	if f.callbackURI != "" {
+		return f.callbackURI
+	}
+	return "http://127.0.0.1:4999/callback"
+}
 func (f *publicCredentialFixture) start(t *testing.T) (string, *http.Cookie) {
 	t.Helper()
-	q := url.Values{"response_type": {"code"}, "client_id": {f.clientID}, "redirect_uri": {"http://127.0.0.1:4999/callback"}, "scope": {"facts:read"}, "resource": {"https://workspace.example.test/"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(strings.Repeat("A", 43))}, "code_challenge_method": {"S256"}, "state": {"correlation"}}
+	q := url.Values{"response_type": {"code"}, "client_id": {f.clientID}, "redirect_uri": {f.callback()}, "scope": {"facts:read"}, "resource": {"https://workspace.example.test/"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(strings.Repeat("A", 43))}, "code_challenge_method": {"S256"}, "state": {"correlation"}}
 	r := httptest.NewRequest("GET", "/oauth/credentials/authorize?"+q.Encode(), nil)
 	r.TLS = f.tls
 	w := httptest.NewRecorder()
@@ -97,9 +105,13 @@ func TestPublicOAuthCIMDConsentTokenAndRefreshPG(t *testing.T) {
 	runPublicOAuthConsentTokenAndRefreshPG(t, newPublicCredentialFixture(t))
 }
 func runPublicOAuthConsentTokenAndRefreshPG(t *testing.T, f *publicCredentialFixture) {
+	clientName := f.expectedClientName
+	if clientName == "" {
+		clientName = "Self-declared app"
+	}
 	id, browser := f.start(t)
 	request, err := f.st.CredentialAuthorization(t.Context(), id, hashValue(browser.Value))
-	if err != nil || request.ClientBinding.Version != 2 || request.ClientBinding.ClientName != "Self-declared app" || request.ClientBinding.Resource != "https://workspace.example.test/" {
+	if err != nil || request.ClientBinding.Version != 2 || request.ClientBinding.ClientName != clientName || request.ClientBinding.Resource != "https://workspace.example.test/" {
 		t.Fatal("snapshot missing", request, err)
 	}
 	info := httptest.NewRequest("GET", "/oauth/credentials/requests/"+id, nil)
@@ -107,7 +119,7 @@ func runPublicOAuthConsentTokenAndRefreshPG(t *testing.T, f *publicCredentialFix
 	info.AddCookie(browser)
 	infoW := httptest.NewRecorder()
 	f.u.authorizationInfo(infoW, info)
-	if infoW.Code != 200 || !strings.Contains(infoW.Body.String(), "Self-declared app") {
+	if infoW.Code != 200 || !strings.Contains(infoW.Body.String(), clientName) {
 		t.Fatal(infoW.Code, infoW.Body)
 	}
 	input := map[string]any{"request_id": id, "profile_id": "workspace", "scopes": []string{"facts:read"}, "namespaces": []string{"workspace"}, "selection": map[string]any{"mode": "selected", "resources": []map[string]string{{"namespace": "workspace", "id": "north-branch"}}}, "label": "Public OAuth", "caller_kind": "application", "ttl_seconds": 3600}
@@ -122,8 +134,9 @@ func runPublicOAuthConsentTokenAndRefreshPG(t *testing.T, f *publicCredentialFix
 	if json.Unmarshal(w.Body.Bytes(), &approved) != nil {
 		t.Fatal("invalid approval")
 	}
+	expectedCallback, _ := url.Parse(f.callback())
 	callback, err := url.Parse(approved.Redirect)
-	if err != nil || callback.Host != "127.0.0.1:4999" || callback.Query().Get("state") != "correlation" || callback.Query().Get("iss") != f.u.cfg.IssuerURL {
+	if err != nil || callback.Host != expectedCallback.Host || callback.Query().Get("state") != "correlation" || callback.Query().Get("iss") != f.u.cfg.IssuerURL {
 		t.Fatal("callback binding lost", err)
 	}
 	g, err := f.st.GetCredentialGrant(t.Context(), f.owner.ID, approved.ID)
@@ -138,7 +151,7 @@ func runPublicOAuthConsentTokenAndRefreshPG(t *testing.T, f *publicCredentialFix
 		f.u.token(w, r)
 		return w
 	}
-	q := url.Values{"grant_type": {"authorization_code"}, "client_id": {f.clientID}, "redirect_uri": {"http://127.0.0.1:4999/callback"}, "code": {callback.Query().Get("code")}, "code_verifier": {strings.Repeat("A", 43)}, "resource": {"https://workspace.example.test/"}}
+	q := url.Values{"grant_type": {"authorization_code"}, "client_id": {f.clientID}, "redirect_uri": {f.callback()}, "code": {callback.Query().Get("code")}, "code_verifier": {strings.Repeat("A", 43)}, "resource": {"https://workspace.example.test/"}}
 	w = exchange(q)
 	if w.Code != 200 {
 		t.Fatal("code exchange", w.Code, w.Body)

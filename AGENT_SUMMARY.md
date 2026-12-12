@@ -1,3 +1,7 @@
+## Native exact CIMD compatibility
+
+Pre-registered public clients retain configured native application_type through the existing decoder. Callback syntax and duplicate-parameter checks use the same Core primitives; exact host/path/query and native localhost port matching, PKCE, consent, refresh and protected dynamic fetching remain unchanged. Exact Codex admission belongs to configuration, not service code.
+
 ## Exact CIMD pre-registration and anonymous OAuth error audit — source only
 
 Optional operator-reviewed `credentials.public_oauth.pre_registered_clients`

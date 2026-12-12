@@ -3,44 +3,14 @@ package handler
 import (
 	"net/url"
 	"regexp"
-	"strconv"
-	"strings"
 
 	"github.com/ledatu/csar-authn/internal/store"
+	"github.com/ledatu/csar-core/authntokens"
 )
 
-func validOAuthRedirect(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(raw, "*#") || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil || !uniqueParams(query) {
-		return false
-	}
-	for _, reserved := range []string{"code", "state", "iss", "error", "error_description", "error_uri"} {
-		if query.Has(reserved) {
-			return false
-		}
-	}
-	if u.Port() != "" {
-		port, err := strconv.Atoi(u.Port())
-		if err != nil || port < 1 || port > 65535 {
-			return false
-		}
-	}
-	loopback := u.Hostname() == "127.0.0.1" || u.Hostname() == "::1" || u.Hostname() == "localhost"
-	return u.Scheme == "https" || (u.Scheme == "http" && loopback)
-}
+func validOAuthRedirect(raw string) bool { return authntokens.ValidOAuthRedirect(raw) }
 
-func uniqueParams(v url.Values) bool {
-	for _, vs := range v {
-		if len(vs) != 1 {
-			return false
-		}
-	}
-	return true
-}
+func uniqueParams(v url.Values) bool { return authntokens.UniqueOAuthParameters(v) }
 
 func publicOAuthRedirectAllowed(c store.OAuthClient, redirect string) bool {
 	if len(redirect) > 2048 || !validOAuthRedirect(redirect) {
