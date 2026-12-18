@@ -29,7 +29,7 @@ jobs:
       AUTHN_TEST_DATABASE_URL: postgres://fixture:fixture-only@127.0.0.1:5432/csar_authn_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26.11"
       - name: Create login removal fixture database
