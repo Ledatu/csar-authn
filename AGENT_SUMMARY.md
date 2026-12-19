@@ -535,3 +535,13 @@ revocation and spent-refresh compromise reduction remain available after gate lo
 No admission permission is copied into stored consent; policy updates require restart.
 Compatible runtime/helper readers explicitly opt in. No personal-key/bridge, Redis,
 historical DDL, deployment or live data changes.
+
+## Imported API keys
+
+Schema 031 permits an absent caller only for immutable imported API keys
+restricted to one selected resource. Existing registrations remain authoritative.
+An unregistered client stays unknown with legacy assurance. Imported profiles
+require a matching prefix and cannot issue keys, proofs or OAuth tokens.
+During the transition both owner revoke paths fence access. Skip imported
+records in the old list and count each key once. Do not downgrade readers after
+the data move. No credential data is imported at service startup.

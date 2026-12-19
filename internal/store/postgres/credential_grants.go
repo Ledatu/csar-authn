@@ -48,7 +48,7 @@ func lockCredentialCallerTx(ctx context.Context, tx pgx.Tx, owner, id uuid.UUID)
 	return err
 }
 func (s *Store) createCredentialGrantTx(ctx context.Context, tx pgx.Tx, g *store.CredentialGrant, secrets []store.CredentialSecret, fresh *store.Caller) error {
-	if g == nil || g.RevokedAt != nil || g.LastUsedAt != nil {
+	if g == nil || g.Imported || g.RevokedAt != nil || g.LastUsedAt != nil {
 		return store.ErrCredentialInvalid
 	}
 	if err := lockCredentialOwnerTx(ctx, tx, g.OwnerID); err != nil {
@@ -139,7 +139,7 @@ func (s *Store) RevokeCredentialGrant(ctx context.Context, owner, id uuid.UUID) 
 		}
 		var g store.CredentialGrant
 		g.ID, g.OwnerID = id, owner
-		err := tx.QueryRow(ctx, `UPDATE credential_grants SET revoked_at=clock_timestamp() WHERE id=$1 AND owner_user_id=$2 AND revoked_at IS NULL RETURNING caller_id`, id, owner).Scan(&g.CallerID)
+		err := tx.QueryRow(ctx, `UPDATE credential_grants SET revoked_at=clock_timestamp() WHERE id=$1 AND owner_user_id=$2 AND revoked_at IS NULL RETURNING coalesce(caller_id,'00000000-0000-0000-0000-000000000000'::uuid)`, id, owner).Scan(&g.CallerID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.ErrNotFound
 		}
@@ -150,7 +150,11 @@ func (s *Store) RevokeCredentialGrant(ctx context.Context, owner, id uuid.UUID) 
 	})
 }
 func (s *Store) enqueueCredential(ctx context.Context, tx pgx.Tx, action string, g *store.CredentialGrant, ref uuid.UUID) error {
-	state, err := json.Marshal(map[string]any{"grant_id": g.ID, "caller_id": g.CallerID, "operation_ref": ref})
+	data := map[string]any{"grant_id": g.ID, "operation_ref": ref}
+	if g.CallerID != uuid.Nil {
+		data["caller_id"] = g.CallerID
+	}
+	state, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
@@ -178,13 +182,13 @@ func (s *Store) revokeCredentialOwnerTx(ctx context.Context, tx pgx.Tx, owner uu
 
 // A single query checks the parent, registered caller and live unmerged owner.
 // Revocation is never inferred from token shape or mutable deployment profiles.
-const credentialStateSQL = `SELECT g.id,g.schema_version,g.owner_user_id,g.caller_id,g.credential_kind,g.constraints,g.client_binding,g.label,g.created_at,g.expires_at,g.revoked_at,g.last_used_at,
- x.id,x.grant_id,x.purpose,x.format_version,x.token_hash,x.created_at,x.expires_at,x.spent_at,x.resource_ref,x.parent_secret_id,c.caller_kind
+const credentialStateSQL = `SELECT g.id,g.schema_version,g.owner_user_id,coalesce(g.caller_id,'00000000-0000-0000-0000-000000000000'::uuid),g.imported,g.credential_kind,g.constraints,g.client_binding,g.label,g.created_at,g.expires_at,g.revoked_at,g.last_used_at,
+ x.id,x.grant_id,x.purpose,x.format_version,x.token_hash,x.created_at,x.expires_at,x.spent_at,x.resource_ref,x.parent_secret_id,coalesce(c.caller_kind,'unknown')
  FROM credential_secrets x JOIN credential_grants g ON g.id=x.grant_id
- JOIN registered_callers c ON c.id=g.caller_id AND c.owner_user_id=g.owner_user_id
+ LEFT JOIN registered_callers c ON c.id=g.caller_id AND c.owner_user_id=g.owner_user_id
  JOIN users u ON u.id=g.owner_user_id
  WHERE x.token_hash=$1 AND x.purpose=$2 AND x.format_version=$3
- AND g.revoked_at IS NULL AND c.revoked_at IS NULL AND u.merged_into IS NULL
+ AND g.revoked_at IS NULL AND (c.id IS NOT NULL OR (g.imported AND g.caller_id IS NULL)) AND c.revoked_at IS NULL AND u.merged_into IS NULL
  AND g.expires_at>clock_timestamp()
  AND (x.expires_at>clock_timestamp() OR (x.purpose='refresh' AND x.spent_at IS NOT NULL))`
 
@@ -192,7 +196,7 @@ func scanCredentialState(row pgx.Row) (store.CredentialState, error) {
 	var state store.CredentialState
 	g, x := &state.Grant, &state.Secret
 	var constraints, binding, resource []byte
-	err := row.Scan(&g.ID, &g.SchemaVersion, &g.OwnerID, &g.CallerID, &g.Kind, &constraints, &binding, &g.Label, &g.CreatedAt, &g.ExpiresAt, &g.RevokedAt, &g.LastUsedAt, &x.ID, &x.GrantID, &x.Purpose, &x.FormatVersion, &x.TokenHash, &x.CreatedAt, &x.ExpiresAt, &x.SpentAt, &resource, &x.ParentID, &state.CallerKind)
+	err := row.Scan(&g.ID, &g.SchemaVersion, &g.OwnerID, &g.CallerID, &g.Imported, &g.Kind, &constraints, &binding, &g.Label, &g.CreatedAt, &g.ExpiresAt, &g.RevokedAt, &g.LastUsedAt, &x.ID, &x.GrantID, &x.Purpose, &x.FormatVersion, &x.TokenHash, &x.CreatedAt, &x.ExpiresAt, &x.SpentAt, &resource, &x.ParentID, &state.CallerKind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, store.ErrNotFound
 	}
@@ -234,12 +238,12 @@ func credentialNow(ctx context.Context, tx pgx.Tx) (time.Time, error) {
 
 func (s *Store) GenericCredentialsReady() bool { return s.outbox != nil }
 
-const liveCredentialGrantSQL = `SELECT g.id,g.schema_version,g.owner_user_id,g.caller_id,g.credential_kind,g.constraints,g.client_binding,g.label,g.created_at,g.expires_at,g.revoked_at,g.last_used_at FROM credential_grants g JOIN registered_callers c ON c.id=g.caller_id AND c.owner_user_id=g.owner_user_id JOIN users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() AND c.revoked_at IS NULL AND u.merged_into IS NULL`
+const liveCredentialGrantSQL = `SELECT g.id,g.schema_version,g.owner_user_id,coalesce(g.caller_id,'00000000-0000-0000-0000-000000000000'::uuid),g.imported,g.credential_kind,g.constraints,g.client_binding,g.label,g.created_at,g.expires_at,g.revoked_at,g.last_used_at FROM credential_grants g LEFT JOIN registered_callers c ON c.id=g.caller_id AND c.owner_user_id=g.owner_user_id JOIN users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp() AND (c.id IS NOT NULL OR (g.imported AND g.caller_id IS NULL)) AND c.revoked_at IS NULL AND u.merged_into IS NULL`
 
 func scanLiveCredentialGrant(row pgx.Row) (store.CredentialGrant, error) {
 	var g store.CredentialGrant
 	var constraints, binding []byte
-	err := row.Scan(&g.ID, &g.SchemaVersion, &g.OwnerID, &g.CallerID, &g.Kind, &constraints, &binding, &g.Label, &g.CreatedAt, &g.ExpiresAt, &g.RevokedAt, &g.LastUsedAt)
+	err := row.Scan(&g.ID, &g.SchemaVersion, &g.OwnerID, &g.CallerID, &g.Imported, &g.Kind, &constraints, &binding, &g.Label, &g.CreatedAt, &g.ExpiresAt, &g.RevokedAt, &g.LastUsedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return g, store.ErrNotFound
 	}
@@ -322,4 +326,4 @@ func (s *Store) IssueCredentialResource(ctx context.Context, owner, id uuid.UUID
 	})
 }
 
-const apiCredentialCountSQL = `SELECT (SELECT count(*) FROM seller_api_credentials WHERE owner_user_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp())+(SELECT count(*) FROM credential_grants WHERE owner_user_id=$1 AND credential_kind='api_key' AND revoked_at IS NULL AND expires_at>clock_timestamp())`
+const apiCredentialCountSQL = `SELECT (SELECT count(*) FROM seller_api_credentials k WHERE owner_user_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND NOT EXISTS (SELECT 1 FROM credential_grants g WHERE g.id=k.id AND g.imported AND g.owner_user_id=k.owner_user_id))+(SELECT count(*) FROM credential_grants WHERE owner_user_id=$1 AND credential_kind='api_key' AND revoked_at IS NULL AND expires_at>clock_timestamp())`

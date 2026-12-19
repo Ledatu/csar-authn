@@ -65,6 +65,7 @@ func (s *Store) ListAPICredentials(ctx context.Context, ownerID uuid.UUID) ([]st
 token_prefix, created_at, expires_at, last_used_at, revoked_at, scopes,
 (SELECT b.caller_id FROM registered_caller_credentials b WHERE b.credential_kind='api_key' AND b.credential_id=k.id::text AND b.owner_user_id=k.owner_user_id)
 FROM seller_api_credentials k WHERE owner_user_id = $1
+AND NOT EXISTS (SELECT 1 FROM credential_grants g WHERE g.id=k.id AND g.imported AND g.owner_user_id=k.owner_user_id)
 ORDER BY created_at DESC LIMIT 100`, ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("list API credentials: %w", err)
@@ -85,6 +86,12 @@ ORDER BY created_at DESC LIMIT 100`, ownerID)
 func (s *Store) RevokeAPICredential(ctx context.Context, ownerID, keyID uuid.UUID) (*store.APICredential, error) {
 	var key store.APICredential
 	err := pgutil.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockCredentialOwnerTx(ctx, tx, ownerID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE credential_grants SET revoked_at=clock_timestamp() WHERE id=$1 AND owner_user_id=$2 AND imported AND revoked_at IS NULL`, keyID, ownerID); err != nil {
+			return err
+		}
 		err := tx.QueryRow(ctx, `UPDATE seller_api_credentials SET revoked_at = now()
 WHERE id = $1 AND owner_user_id = $2 AND revoked_at IS NULL
 RETURNING id, seller_id`, keyID, ownerID).Scan(&key.ID, &key.SellerID)
@@ -108,7 +115,8 @@ func (s *Store) FindAPICredentialByHash(ctx context.Context, hash string) (*stor
 token_prefix, created_at, expires_at, last_used_at, revoked_at, scopes,
 (SELECT b.caller_id FROM registered_caller_credentials b WHERE b.credential_kind='api_key' AND b.credential_id=k.id::text AND b.owner_user_id=k.owner_user_id)
 FROM seller_api_credentials k WHERE token_hash = $1 AND revoked_at IS NULL
-AND expires_at > now()`, hash).Scan(&item.ID, &item.OwnerID, &item.SellerID,
+AND expires_at > now()
+AND NOT EXISTS (SELECT 1 FROM credential_grants g WHERE g.id=k.id AND g.imported AND (g.revoked_at IS NOT NULL OR g.owner_user_id<>k.owner_user_id OR g.expires_at<=clock_timestamp()))`, hash).Scan(&item.ID, &item.OwnerID, &item.SellerID,
 		&item.Label, &item.Prefix, &item.CreatedAt, &item.ExpiresAt,
 		&item.LastUsedAt, &item.RevokedAt, &item.Scopes, &item.CallerID)
 	if errors.Is(err, pgx.ErrNoRows) {

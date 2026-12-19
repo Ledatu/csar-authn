@@ -65,7 +65,7 @@ func (u *credentialIssuer) introspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inactive := func() { httpx.WriteJSON(w, 200, authntokens.DelegationResultV2{Version: 2}) }
-	if in.Validate() != nil {
+	if in.Validate() != nil || in.ImportedPrefix != p.ImportedAccessPrefix {
 		inactive()
 		return
 	}
@@ -76,7 +76,7 @@ func (u *credentialIssuer) introspect(w http.ResponseWriter, r *http.Request) {
 	case authntokens.GrantResource:
 		purpose = store.SecretResource
 	}
-	state, profile, effective, err := u.state(r.Context(), in.Token, purpose)
+	state, profile, effective, err := u.lookupState(r.Context(), in.Token, purpose, in.ImportedPrefix)
 	if err != nil {
 		if err == store.ErrNotFound || err == store.ErrCredentialInvalid {
 			inactive()
@@ -189,7 +189,7 @@ func (u *credentialIssuer) serviceGrant(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	p := u.profile(in.ProfileID)
-	if !permitted || p == nil {
+	if !permitted || p == nil || p.ImportedAccessPrefix != "" {
 		return fail()
 	}
 	g, err := u.store.GetCredentialGrant(r.Context(), in.OwnerID, in.GrantID)

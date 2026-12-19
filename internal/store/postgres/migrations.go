@@ -569,6 +569,15 @@ BEGIN
 END $$;
 CREATE TRIGGER credential_request_authority BEFORE UPDATE ON credential_authorization_requests FOR EACH ROW EXECUTE FUNCTION protect_credential_request();
 `},
+	{Name: "031_imported_resource_keys", Up: `
+ALTER TABLE credential_grants ADD COLUMN imported boolean NOT NULL DEFAULT false,
+ ALTER COLUMN caller_id DROP NOT NULL,
+ ADD CONSTRAINT grant_caller CHECK (caller_id IS NOT NULL OR imported),
+ ADD CONSTRAINT grant_imported CHECK (NOT imported OR (credential_kind='api_key'
+  AND client_binding IS NULL AND (constraints#>>'{selection,mode}'='selected') IS TRUE
+  AND jsonb_array_length(constraints#>'{selection,resources}')=1
+  AND jsonb_array_length(constraints->'namespaces')=1));
+`},
 }
 
 // runMigrations applies pending schema migrations using the shared runner.
