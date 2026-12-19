@@ -30,7 +30,6 @@ type APICredential struct {
 // APICredentialStore is separate from Store so legacy test stores that do not
 // exercise personal keys need no new methods.
 type APICredentialStore interface {
-	CreateAPICredential(ctx context.Context, key *APICredential, maxActive int) error
 	ListAPICredentials(ctx context.Context, ownerID uuid.UUID) ([]APICredential, error)
 	RevokeAPICredential(ctx context.Context, ownerID, keyID uuid.UUID) (*APICredential, error)
 	FindAPICredentialByHash(ctx context.Context, hash string) (*APICredential, error)

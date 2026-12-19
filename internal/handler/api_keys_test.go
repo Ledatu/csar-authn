@@ -28,18 +28,12 @@ func TestAPICredentialPublicJSONNeverIncludesSecretOrOwner(t *testing.T) {
 	}
 }
 
-func TestAPIKeyMutationOriginAndSellerValidation(t *testing.T) {
-	if !apiKeyMutationOriginAllowed("https://seller.aurum-sky.net") ||
-		apiKeyMutationOriginAllowed("https://evil.example") ||
-		apiKeyMutationOriginAllowed("") {
-		t.Fatal("API key mutation origin policy changed")
-	}
-	for _, seller := range []string{"", "0", "-1", "0012", "12x", "32709D54-A113-46F0-AC1C-FC418AB7D1AE"} {
-		if validWBSellerID(seller) {
-			t.Fatalf("accepted non-canonical seller ID %q", seller)
+func TestLegacyTokenLengths(t *testing.T) {
+	for _, prefix := range []string{apiKeyPrefix, apiKeyScopedPrefix} {
+		for _, n := range []int{0, 42, 43, 44} {
+			if validAPIKeyFormat(prefix+strings.Repeat("a", n)) != (n == 43) {
+				t.Fatal("unexpected legacy token length", n)
+			}
 		}
-	}
-	if !validWBSellerID("32709d54-a113-46f0-ac1c-fc418ab7d1ae") {
-		t.Fatal("valid seller ID rejected")
 	}
 }

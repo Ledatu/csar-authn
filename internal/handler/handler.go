@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 // request handlers without restarting the service.
 type Handler struct {
 	publicClients   *publicOAuthClients
+	mutationOrigins []string                // immutable startup policy, independent of issuer enablement
 	routerCAs       []*routerCARegistration // startup-only dedicated ingress registration
 	store           store.Store
 	sessionMgr      *session.Manager
@@ -60,6 +62,9 @@ func New(st store.Store, sessionMgr *session.Manager, sessMgr *session.SessionMa
 		auditRecorder:   auditRecorder,
 		legacyUsersSync: legacysync.NewService(st),
 		logger:          logger,
+	}
+	if cfg != nil && cfg.Credentials != nil {
+		h.mutationOrigins = slices.Clone(cfg.Credentials.MutationOrigins)
 	}
 	h.cfg.Store(cfg)
 	return h
@@ -127,7 +132,6 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/me/callers", h.handleListCallers)
 	mux.HandleFunc("POST /auth/me/callers", h.handleCreateCaller)
 	mux.HandleFunc("DELETE /auth/me/callers/{caller_id}", h.handleRevokeCaller)
-	mux.HandleFunc("POST /auth/me/api-keys", h.handleCreateAPIKey)
 	mux.HandleFunc("DELETE /auth/me/api-keys/{key_id}", h.handleRevokeAPIKey)
 	mux.HandleFunc("POST /auth/me/sessions/revoke-others", h.handleRevokeOtherMeSessions)
 	mux.HandleFunc("POST /auth/me/sessions/{session_id}/revoke", h.handleRevokeMeSession)
