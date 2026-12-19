@@ -2,11 +2,6 @@ package handler
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +14,7 @@ import (
 )
 
 type callerHTTPStore struct {
-	*apiCredentialTestStore
+	*callerTestStore
 	row *store.Caller
 	err error
 }
@@ -46,19 +41,9 @@ func (s *callerHTTPStore) RevokeCaller(_ context.Context, owner, id uuid.UUID) (
 	s.row.RevokedAt = &now
 	return s.row, nil
 }
-func (s *callerHTTPStore) CallerForCredential(_ context.Context, owner uuid.UUID, kind caller.CredentialKind, reference string) (*store.Caller, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-	if s.row == nil || s.key == nil || s.key.CallerID == nil || s.key.ID.String() != reference || kind != caller.APIKey {
-		return nil, store.ErrNotFound
-	}
-	return s.row, nil
-}
-
-func TestRegisteredAPIKeyIdentityComesFromAuthenticatedToken(t *testing.T) {
-	th, keyStore, cookie := apiKeyScopeHarness(t)
-	st := &callerHTTPStore{apiCredentialTestStore: keyStore}
+func TestDirectOwnerRegistersCaller(t *testing.T) {
+	th, keyStore, cookie := callerOwnerHarness(t)
+	st := &callerHTTPStore{callerTestStore: keyStore}
 	th.handler.store = st
 	request := func(path, body string) *http.Request {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -71,47 +56,12 @@ func TestRegisteredAPIKeyIdentityComesFromAuthenticatedToken(t *testing.T) {
 	if w.Code != 201 || st.row == nil || st.row.OwnerID != testUserID {
 		t.Fatal("owner registration failed", w.Code)
 	}
-	raw := apiKeyScopedPrefix + strings.Repeat("a", 43)
-	st.key = &store.APICredential{ID: uuid.New(), OwnerID: testUserID, CallerID: &st.row.ID, SellerID: uuid.NewString(), Scopes: []string{"analytics:read"}, TokenHash: hashValue(raw), ExpiresAt: time.Now().Add(time.Hour)}
-	introspect := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/auth/token/introspect", strings.NewReader(`{"token":"`+raw+`","caller_kind":"human"}`))
-		peer := &x509.Certificate{Subject: pkix.Name{CommonName: "csar-client"}}
-		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{peer}, VerifiedChains: [][]*x509.Certificate{{peer, {Raw: []byte("general service CA")}}}}
-		w := httptest.NewRecorder()
-		th.handler.handleIntrospectAPIKey(w, r)
-		return w
-	}
-	w = introspect()
-	var response struct {
-		Active   bool             `json:"active"`
-		Identity *caller.Identity `json:"identity"`
-	}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || !response.Active || response.Identity == nil ||
-		response.Identity.CallerKind != caller.Agent || response.Identity.CallerID != st.row.ID.String() || response.Identity.CredentialID != st.key.ID.String() {
-		t.Fatal("token binding lost or client hint trusted", w.Code)
-	}
-	st.err = store.ErrNotFound
-	if w := introspect(); w.Code != 503 {
-		t.Fatal("missing registered binding downgraded to legacy", w.Code)
-	}
-	st.err = errors.New("lookup unavailable")
-	if w := introspect(); w.Code != 503 {
-		t.Fatal("registry failure became successful unknown identity", w.Code)
-	}
-	st.err = nil
-	now := time.Now()
-	st.row.RevokedAt = &now
-	w = introspect()
-	if json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Active {
-		t.Fatal("revoked caller remained active")
-	}
 }
-
 func TestCallerRegistrationRejectsUntrustedAuthority(t *testing.T) {
 	for _, body := range []string{`{"caller_kind":"human","label":"worker"}`, `{"caller_kind":"service","label":"worker"}`,
 		`{"caller_kind":"agent","label":"worker","owner_subject":"foreign"}`} {
-		th, keys, cookie := apiKeyScopeHarness(t)
-		st := &callerHTTPStore{apiCredentialTestStore: keys}
+		th, keys, cookie := callerOwnerHarness(t)
+		st := &callerHTTPStore{callerTestStore: keys}
 		th.handler.store = st
 		r := httptest.NewRequest(http.MethodPost, "/auth/me/callers", strings.NewReader(body))
 		r.AddCookie(cookie)

@@ -107,12 +107,8 @@ func TestDedicatedIssuerRootCannotImpersonateGeneralRouter(t *testing.T) {
 		"missing TLS":                  {nil, 403},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", "/auth/token/introspect", strings.NewReader(`{"token":"invalid"}`))
-			r.TLS = tc.state
-			w := httptest.NewRecorder()
-			h.handleIntrospectAPIKey(w, r)
-			if w.Code != tc.status {
-				t.Fatal("general/dedicated ingress confused", w.Code, w.Body.String())
+			if h.verifiedGeneralPeer(tc.state, "csar-client") != (tc.status == 200) {
+				t.Fatal("general/dedicated ingress confused")
 			}
 		})
 	}

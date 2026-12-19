@@ -2,16 +2,16 @@ package postgres
 
 import (
 	"context"
+	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ledatu/csar-authn/internal/store"
+	"github.com/ledatu/csar-core/caller"
 	"github.com/ledatu/csar-core/gatewayctx"
 )
 
@@ -87,30 +87,27 @@ func TestAuthnOutboxAtomicAccountsAndKeys(t *testing.T) {
 	if reactivated, err := s.CreateOrReactivateServiceAccount(ctx, sa); err != nil || !reactivated {
 		t.Fatal("reactivation failed", err)
 	}
-	user, err := s.CreateUser(ctx, &store.User{DisplayName: "audit test"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := &store.APICredential{ID: uuid.New(), OwnerID: user.ID, SellerID: "seller", Label: "test", TokenHash: strings.Repeat("a", 64), Prefix: "test-only-secret-prefix", ExpiresAt: time.Now().Add(time.Hour)}
-	if err := s.CreateAPICredential(ctx, key, 5); err != nil {
+	g, c := genericGrant(t, s, caller.APIKey)
+	secret := genericSecret(&g, store.SecretAccess, g.ExpiresAt)
+	if err := s.CreateCredentialGrant(ctx, &g, []store.CredentialSecret{secret}, c); err != nil {
 		t.Fatal(err)
 	}
 	backlog, err := s.outbox.Backlog(ctx)
-	if err != nil || backlog.Count != 6 {
+	if err != nil || backlog.Count != 7 {
 		t.Fatalf("missing account/key events: %+v %v", backlog, err)
 	}
 	var leaked bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM csar_audit_outbox WHERE convert_from(payload,'UTF8') LIKE '%test-only-secret-prefix%' OR convert_from(payload,'UTF8') LIKE '%public-key-one%' OR convert_from(payload,'UTF8') LIKE $1)`, "%"+key.TokenHash+"%").Scan(&leaked); err != nil || leaked {
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM csar_audit_outbox WHERE convert_from(payload,'UTF8') LIKE '%test-only-secret-prefix%' OR convert_from(payload,'UTF8') LIKE '%public-key-one%' OR convert_from(payload,'UTF8') LIKE $1)`, "%"+secret.TokenHash+"%").Scan(&leaked); err != nil || leaked {
 		t.Fatal("audit payload leaked credential material", err)
 	}
 	if _, err := s.pool.Exec(ctx, `DROP TABLE csar_audit_outbox`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RevokeAPICredential(ctx, user.ID, key.ID); err == nil {
+	if err := s.RevokeCredentialGrant(ctx, g.OwnerID, g.ID); err == nil {
 		t.Fatal("key revoked without an audit event")
 	}
 	var revoked *time.Time
-	if err := s.pool.QueryRow(ctx, `SELECT revoked_at FROM seller_api_credentials WHERE id=$1`, key.ID).Scan(&revoked); err != nil || revoked != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT revoked_at FROM credential_grants WHERE id=$1`, g.ID).Scan(&revoked); err != nil || revoked != nil {
 		t.Fatal("key revoke survived enqueue failure", err)
 	}
 	revision := sa.Revision

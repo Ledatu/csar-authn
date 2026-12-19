@@ -2,26 +2,23 @@ package handler
 
 import (
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/ledatu/csar-authn/internal/store"
 	"github.com/ledatu/csar-core/authnconfig"
 )
 
 func TestCredentialConsentProjectionPagesAndMixedCapacityPG(t *testing.T) {
 	f := newCredentialFixture(t)
+	f.issue(t)
 	f.u.cfg.Profiles[0].ManualIssuance = &authnconfig.CredentialManualIssuance{Family: "connection", MaxTTL: authnconfig.NewDuration(time.Hour)}
 	for range 6 {
 		f.issue(t)
-	}
-	legacy := &store.APICredential{ID: uuid.New(), OwnerID: f.owner.ID, SellerID: uuid.NewString(), Label: "Existing API", Scopes: []string{store.APIKeyScopeAdvertsRead}, TokenHash: hashValue("fixture-key"), Prefix: "aurum_sk_fixture", ExpiresAt: time.Now().Add(time.Hour)}
-	if err := f.st.CreateAPICredential(t.Context(), legacy, 5); err != nil {
-		t.Fatal(err)
 	}
 	seen := map[uuid.UUID]bool{}
 	for _, query := range []string{"?view=consent&kind=oauth_access&limit=5", "?view=consent&kind=oauth_access&limit=5&offset=5"} {
