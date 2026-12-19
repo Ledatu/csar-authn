@@ -23,7 +23,7 @@ type credentialConsentInput struct {
 
 func (in *credentialConsentInput) constraints(p *authnconfig.CredentialProfile) (authntokens.GrantConstraints, error) {
 	g := authntokens.GrantConstraints{Version: 1, ProfileID: in.ProfileID, Scopes: in.Scopes, Namespaces: in.Namespaces, Selection: in.Selection}
-	if p == nil {
+	if p == nil || p.ImportedAccessPrefix != "" {
 		return g, store.ErrCredentialInvalid
 	}
 	g.ProfileRevision = p.Revision
@@ -153,7 +153,7 @@ func (u *credentialIssuer) list(w http.ResponseWriter, r *http.Request) {
 	}
 	type item struct {
 		ID              uuid.UUID                 `json:"id"`
-		CallerID        uuid.UUID                 `json:"caller_id"`
+		CallerID        uuid.UUID                 `json:"caller_id,omitzero"`
 		Kind            caller.CredentialKind     `json:"kind"`
 		Label           string                    `json:"label"`
 		ProfileID       string                    `json:"profile_id"`
@@ -188,7 +188,11 @@ func (u *credentialIssuer) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = u.profile(g.Constraints.ProfileID).Narrow(&g.Constraints)
-	httpx.WriteJSON(w, 200, map[string]any{"id": g.ID, "caller_id": g.CallerID, "kind": g.Kind, "label": g.Label, "constraints": g.Constraints, "created_at": g.CreatedAt, "expires_at": g.ExpiresAt, "last_used_at": g.LastUsedAt, "compatible": err == nil})
+	item := map[string]any{"id": g.ID, "kind": g.Kind, "label": g.Label, "constraints": g.Constraints, "created_at": g.CreatedAt, "expires_at": g.ExpiresAt, "last_used_at": g.LastUsedAt, "compatible": err == nil}
+	if g.CallerID != uuid.Nil {
+		item["caller_id"] = g.CallerID
+	}
+	httpx.WriteJSON(w, 200, item)
 }
 
 func (u *credentialIssuer) revoke(w http.ResponseWriter, r *http.Request) {

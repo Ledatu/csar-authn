@@ -144,7 +144,13 @@ func genericPurpose(raw string) (store.SecretPurpose, bool) {
 }
 
 func (u *credentialIssuer) state(ctx context.Context, raw string, purpose store.SecretPurpose) (store.CredentialState, *authnconfig.CredentialProfile, *authntokens.GrantConstraints, error) {
+	return u.lookupState(ctx, raw, purpose, "")
+}
+func (u *credentialIssuer) lookupState(ctx context.Context, raw string, purpose store.SecretPurpose, prefix string) (store.CredentialState, *authnconfig.CredentialProfile, *authntokens.GrantConstraints, error) {
 	p, ok := genericPurpose(raw)
+	if prefix != "" {
+		p, ok = store.SecretAccess, authntokens.ValidImportPrefix(prefix) && strings.HasPrefix(raw, prefix) && authntokens.ValidCredentialBearer(raw)
+	}
 	if !ok || p != purpose {
 		return store.CredentialState{}, nil, nil, store.ErrNotFound
 	}
@@ -159,6 +165,9 @@ func (u *credentialIssuer) state(ctx context.Context, raw string, purpose store.
 		return s, nil, nil, err
 	}
 	profile := u.profile(s.Grant.Constraints.ProfileID)
+	if profile == nil || profile.ImportedAccessPrefix != prefix || s.Grant.Imported != (prefix != "") {
+		return s, profile, nil, store.ErrCredentialInvalid
+	}
 	effective, err := profile.Narrow(&s.Grant.Constraints)
 	if err != nil {
 		return s, profile, nil, store.ErrCredentialInvalid
@@ -249,6 +258,10 @@ func credentialIdentity(s *store.CredentialState) *caller.Identity {
 		kind = caller.DelegationProof
 	}
 	id := &caller.Identity{Version: 1, CallerKind: s.CallerKind, CallerID: g.CallerID.String(), OwnerSubject: g.OwnerID.String(), EffectiveSubject: g.OwnerID.String(), CredentialKind: kind, CredentialID: g.ID.String(), Assurance: caller.Verified}
+	if g.Imported && s.CallerKind == caller.Unknown {
+		id.Assurance = caller.Legacy
+		id.CallerID = ""
+	}
 	if g.ClientBinding != nil {
 		id.ClientID = g.ClientBinding.ClientID
 		id.ConnectionID = g.ID.String()

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/ledatu/csar-authn/internal/store"
 	"github.com/ledatu/csar-core/audit"
@@ -126,6 +127,9 @@ func (s *Store) ExchangeCredentialSecret(ctx context.Context, use store.Credenti
 	return result, nil
 }
 func validateCredentialTransition(state *store.CredentialState, next []store.CredentialSecret) error {
+	if state.Grant.Imported {
+		return store.ErrCredentialInvalid
+	}
 	g, x := &state.Grant, &state.Secret
 	switch x.Purpose {
 	case store.SecretCode, store.SecretRefresh:
@@ -193,8 +197,10 @@ func lockCredentialUseTx(ctx context.Context, tx pgx.Tx, use store.CredentialUse
 	if err := lockCredentialOwnerTx(ctx, tx, state.Grant.OwnerID); err != nil {
 		return state, err
 	}
-	if err := lockCredentialCallerTx(ctx, tx, state.Grant.OwnerID, state.Grant.CallerID); err != nil {
-		return state, err
+	if state.Grant.CallerID != uuid.Nil || !state.Grant.Imported {
+		if err := lockCredentialCallerTx(ctx, tx, state.Grant.OwnerID, state.Grant.CallerID); err != nil {
+			return state, err
+		}
 	}
 	state, err = scanCredentialState(tx.QueryRow(ctx, credentialStateSQL+` FOR UPDATE OF g,x`, use.Hash, use.Purpose, use.FormatVersion))
 	if err != nil {

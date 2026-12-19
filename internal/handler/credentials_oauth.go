@@ -59,7 +59,7 @@ func (u *credentialIssuer) startAuthorization(w http.ResponseWriter, r *http.Req
 	p := u.profile(in.ProfileID)
 	// At authorization start no selector has been consented yet; only requested
 	// scopes/namespaces are captured. The owner chooses the actual selector later.
-	if p == nil || !caller.ValidClientID(in.ClientID) || in.ClientID == "" || in.ChallengeMethod != "S256" || !authntokens.ValidScopes(in.Scopes) || !authntokens.ValidNamespaces(in.Namespaces) {
+	if p == nil || p.ImportedAccessPrefix != "" || !caller.ValidClientID(in.ClientID) || in.ClientID == "" || in.ChallengeMethod != "S256" || !authntokens.ValidScopes(in.Scopes) || !authntokens.ValidNamespaces(in.Namespaces) {
 		credentialError(w, 400)
 		return
 	}

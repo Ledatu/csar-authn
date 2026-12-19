@@ -743,3 +743,97 @@ func TestDirectResourceAccessIsReusableCurrentAndAuditedPG(t *testing.T) {
 		t.Fatal("revoked direct access used")
 	}
 }
+
+func TestImportedAccessPG(t *testing.T) {
+	f := newCredentialFixture(t)
+	ctx := t.Context()
+	db, err := pgx.Connect(ctx, f.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	p := f.u.cfg.Profiles[0]
+	p.ImportedAccessPrefix = "prior_"
+	p.SelectionModes = []authntokens.SelectionMode{authntokens.Selected}
+	f.u.cfg.Profiles[0] = p
+	ref := authntokens.ResourceRef{Namespace: "workspace", ID: "north"}
+	c := credentialConsentInput{ProfileID: p.ID, Scopes: []string{"facts:read"}, Namespaces: []string{ref.Namespace}, Selection: authntokens.ResourceSelection{Mode: authntokens.Selected, Resources: []authntokens.ResourceRef{ref}}}
+	if _, err := c.constraints(&p); err == nil {
+		t.Fatal("issuance permitted")
+	}
+	consent, err := json.Marshal(authntokens.GrantConstraints{Version: 1, ProfileID: p.ID, ProfileRevision: 1, Audience: p.Audience, Scopes: c.Scopes, Namespaces: c.Namespaces, Selection: c.Selection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bound := range []bool{false, true} {
+		raw, gid := "prior_"+randomToken(), uuid.New()
+		var cid *uuid.UUID
+		if bound {
+			id := uuid.New()
+			cid = &id
+			if err := f.st.CreateCaller(ctx, &store.Caller{ID: id, OwnerID: f.owner.ID, Kind: caller.Application, Label: "existing"}, 20); err != nil {
+				t.Fatal(err)
+			}
+		}
+		deadline := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
+		_, err = db.Exec(ctx, `WITH g AS (INSERT INTO credential_grants(id,schema_version,owner_user_id,caller_id,credential_kind,constraints,label,created_at,expires_at,imported)
+ VALUES($1,1,$2,$3,'api_key',$4,'existing',now(),$5,true) RETURNING *)
+ INSERT INTO credential_secrets(id,grant_id,purpose,format_version,token_hash,created_at,expires_at)
+ SELECT gen_random_uuid(),id,'access',1,$6,created_at,expires_at FROM g`, gid, f.owner.ID, cid, consent, deadline, hashValue(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := authntokens.DelegationRequestV2{Version: 2, Token: raw, ImportedPrefix: p.ImportedAccessPrefix, Purpose: authntokens.AccessResource, ProfileID: p.ID, Audience: p.Audience, Namespace: ref.Namespace, Resource: &ref, Scope: c.Scopes[0]}
+		check := func(req authntokens.DelegationRequestV2, active bool) {
+			t.Helper()
+			w := f.send(t, "POST", "/internal/credentials/v2/introspect", req, f.u.introspect, false)
+			var out authntokens.DelegationResultV2
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Active != active || strings.Contains(w.Body.String(), raw) {
+				t.Fatal("wrong response", w.Code, out.Active)
+			}
+			if !active {
+				return
+			}
+			if out.ValidateFor(&req, time.Now()) != nil || !out.ExpiresAt.Equal(deadline) || out.Identity.CredentialID != gid.String() {
+				t.Fatal("authority changed")
+			}
+			if bound && (out.Identity.Assurance != caller.Verified || out.Identity.CallerID != cid.String()) || !bound && (out.Identity.Assurance != caller.Legacy || out.Identity.CallerID != "" || out.Identity.CallerKind != caller.Unknown) {
+				t.Fatal("trust changed")
+			}
+		}
+		check(in, true)
+		check(in, true)
+		bad := in
+		bad.ImportedPrefix = ""
+		check(bad, false)
+		bad = in
+		bad.Resource = &authntokens.ResourceRef{Namespace: ref.Namespace, ID: "south"}
+		check(bad, false)
+		bad = in
+		bad.Purpose = authntokens.GrantExchange
+		bad.Resource = nil
+		check(bad, false)
+		bad = in
+		bad.Token += "x"
+		check(bad, false)
+		f.deny.Store(true)
+		check(in, false)
+		f.deny.Store(false)
+		w := f.send(t, "GET", "/auth/me/credentials?view=consent&kind=api_key", nil, f.u.list, true)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), gid.String()) || strings.Contains(w.Body.String(), uuid.Nil.String()) {
+			t.Fatal("owner view", w.Code)
+		}
+		if err := f.st.RevokeCredentialGrant(ctx, uuid.New(), gid); err == nil {
+			t.Fatal("foreign revoke")
+		}
+		check(in, true)
+		if err := f.st.RevokeCredentialGrant(ctx, f.owner.ID, gid); err != nil {
+			t.Fatal(err)
+		}
+		check(in, false)
+	}
+}

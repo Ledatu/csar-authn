@@ -18,7 +18,7 @@ import (
 
 type consentListItem struct {
 	ID          uuid.UUID                    `json:"id"`
-	CallerID    uuid.UUID                    `json:"caller_id"`
+	CallerID    uuid.UUID                    `json:"caller_id,omitzero"`
 	Kind        caller.CredentialKind        `json:"kind"`
 	CallerKind  caller.Kind                  `json:"caller_kind"`
 	CallerLabel string                       `json:"caller_label"`
@@ -121,7 +121,9 @@ func (u *credentialIssuer) listConsent(w http.ResponseWriter, r *http.Request, o
 	for i := min(offset, len(filtered)); i < min(offset+limit, len(filtered)); i++ {
 		g := &filtered[i]
 		registered, ok := callers[g.CallerID]
-		if !ok || registered.OwnerID != owner || registered.RevokedAt != nil || registered.ValidateRegistration() != nil {
+		if g.Imported && g.CallerID == uuid.Nil {
+			registered = store.Caller{Kind: caller.Unknown}
+		} else if !ok || registered.OwnerID != owner || registered.RevokedAt != nil || registered.ValidateRegistration() != nil {
 			credentialError(w, http.StatusServiceUnavailable)
 			return
 		}

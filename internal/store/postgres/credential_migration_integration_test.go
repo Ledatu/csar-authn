@@ -41,7 +41,7 @@ func TestGenericMigrationPreservesLegacyAndInterruptedDDL(t *testing.T) {
 	// unchanged. Snapshot IDs, hashes, consent, deadlines, bindings, spent state/audit.
 	if _, err := s.pool.Exec(t.Context(), `DROP TABLE credential_authorization_requests,credential_secrets,credential_grants;
  DROP FUNCTION protect_credential_authority(),protect_credential_request();
- DELETE FROM schema_migrations WHERE name='030_universal_credentials'`); err != nil {
+ DELETE FROM schema_migrations WHERE name IN ('030_universal_credentials','031_imported_resource_keys')`); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := func() string {
@@ -64,7 +64,7 @@ func TestGenericMigrationPreservesLegacyAndInterruptedDDL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(t.Context(), migrations[len(migrations)-1].Up); err != nil {
+	if _, err := tx.Exec(t.Context(), migrations[len(migrations)-2].Up); err != nil {
 		_ = tx.Rollback(t.Context())
 		t.Fatal(err)
 	}

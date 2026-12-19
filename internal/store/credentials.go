@@ -46,6 +46,7 @@ const (
 // CredentialGrant is the sole owner/caller/consent/deadline authority. These are
 // storage values, not public DTOs. New families never create legacy binding rows.
 type CredentialGrant struct {
+	Imported              bool
 	ID, OwnerID, CallerID uuid.UUID
 	SchemaVersion         int
 	Kind                  caller.CredentialKind
@@ -179,7 +180,10 @@ func boundedCredentialText(s string, max int, empty bool) bool {
 	return (empty || s != "") && len(s) <= max && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 func (g *CredentialGrant) Validate() error {
-	if g == nil || g.ID == uuid.Nil || g.OwnerID == uuid.Nil || g.CallerID == uuid.Nil || g.SchemaVersion != CredentialSchemaVersion || g.Constraints.Validate() != nil || !boundedCredentialText(g.Label, 320, true) || g.CreatedAt.IsZero() || !g.ExpiresAt.After(g.CreatedAt) {
+	if g == nil || g.ID == uuid.Nil || g.OwnerID == uuid.Nil || (!g.Imported && g.CallerID == uuid.Nil) || g.SchemaVersion != CredentialSchemaVersion || g.Constraints.Validate() != nil || !boundedCredentialText(g.Label, 320, true) || g.CreatedAt.IsZero() || !g.ExpiresAt.After(g.CreatedAt) {
+		return ErrCredentialInvalid
+	}
+	if g.Imported && (g.Kind != caller.APIKey || g.Constraints.Selection.Mode != authntokens.Selected || len(g.Constraints.Selection.Resources) != 1 || len(g.Constraints.Namespaces) != 1) {
 		return ErrCredentialInvalid
 	}
 	if g.Kind != caller.APIKey && g.Kind != caller.OAuthAccess {
@@ -192,6 +196,9 @@ func (g *CredentialGrant) Validate() error {
 }
 func (s *CredentialSecret) Validate(g *CredentialGrant) error {
 	if s == nil || g == nil || s.ID == uuid.Nil || s.GrantID != g.ID || s.FormatVersion != CredentialFormatVersion || !ValidCredentialHash(s.TokenHash) || s.CreatedAt.IsZero() || s.CreatedAt.Before(g.CreatedAt) || !s.ExpiresAt.After(s.CreatedAt) || s.ExpiresAt.After(g.ExpiresAt) || s.ParentID != nil && (*s.ParentID == uuid.Nil || *s.ParentID == s.ID) {
+		return ErrCredentialInvalid
+	}
+	if g.Imported && (s.Purpose != SecretAccess || s.ParentID != nil || !s.ExpiresAt.Equal(g.ExpiresAt)) {
 		return ErrCredentialInvalid
 	}
 	switch s.Purpose {
