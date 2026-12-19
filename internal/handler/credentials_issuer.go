@@ -117,7 +117,7 @@ func (u *credentialIssuer) owner(w http.ResponseWriter, r *http.Request, mutatio
 		credentialError(w, 401)
 		return nil, false
 	}
-	if mutation && (len(r.Header.Values("Origin")) != 1 || !slices.Contains(u.cfg.MutationOrigins, r.Header.Get("Origin"))) {
+	if mutation && !mutationOriginAllowed(r, u.cfg.MutationOrigins) {
 		credentialError(w, 403)
 		return nil, false
 	}

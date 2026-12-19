@@ -15,7 +15,7 @@ const maxActiveCallers = store.DefaultCallerLimit
 
 func (h *Handler) callerRegistry(w http.ResponseWriter, r *http.Request, mutation bool) (store.CallerRegistryStore, *store.User, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	if mutation && !h.checkAPIKeyMutationOrigin(w, r) {
+	if mutation && !h.checkOwnerMutationOrigin(w, r) {
 		return nil, nil, false
 	}
 	u, ok := h.directCredentialOwner(w, r)

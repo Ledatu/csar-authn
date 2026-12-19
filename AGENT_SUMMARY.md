@@ -1,3 +1,11 @@
+## Owner mutations and personal key transition
+
+Caller registration and revocation, credential management and historical key
+revocation require exactly one configured credentials.mutation_origins entry.
+Absent policy disables mutations. The registry does not require issuer enablement.
+Personal keys are issued through the generic credential profile only. Existing
+keys retain introspection, owner list, revocation, caller binding and shared caps.
+
 ## Native exact CIMD compatibility
 
 Pre-registered public clients retain configured native application_type through the existing decoder. Callback syntax and duplicate-parameter checks use the same Core primitives; exact host/path/query and native localhost port matching, PKCE, consent, refresh and protected dynamic fetching remain unchanged. Exact Codex admission belongs to configuration, not service code.

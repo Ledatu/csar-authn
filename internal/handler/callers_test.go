@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/ledatu/csar-authn/internal/store"
 	"github.com/ledatu/csar-core/caller"
-	pb "github.com/ledatu/csar-proto/csar/authz/v1"
 )
 
 type callerHTTPStore struct {
@@ -61,13 +60,10 @@ func TestRegisteredAPIKeyIdentityComesFromAuthenticatedToken(t *testing.T) {
 	th, keyStore, cookie := apiKeyScopeHarness(t)
 	st := &callerHTTPStore{apiCredentialTestStore: keyStore}
 	th.handler.store = st
-	th.mock.checkAccessFn = func(_ context.Context, r *pb.CheckAccessRequest) (*pb.CheckAccessResponse, error) {
-		return &pb.CheckAccessResponse{Allowed: r.Subject == testUserID.String() && r.Action == "analytics.read"}, nil
-	}
 	request := func(path, body string) *http.Request {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		r.AddCookie(cookie)
-		r.Header.Set("Origin", "https://seller.aurum-sky.net")
+		r.Header.Set("Origin", "https://console.example.test")
 		return r
 	}
 	w := httptest.NewRecorder()
@@ -75,14 +71,10 @@ func TestRegisteredAPIKeyIdentityComesFromAuthenticatedToken(t *testing.T) {
 	if w.Code != 201 || st.row == nil || st.row.OwnerID != testUserID {
 		t.Fatal("owner registration failed", w.Code)
 	}
-	w = httptest.NewRecorder()
-	th.handler.handleCreateAPIKey(w, request("/auth/me/api-keys", `{"seller_id":"32709d54-a113-46f0-ac1c-fc418ab7d1ae","label":"human-looking label","scopes":["analytics:read"],"caller_id":"`+st.row.ID.String()+`"}`))
-	var issued struct{ Token string }
-	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &issued) != nil || issued.Token == "" {
-		t.Fatal("registered key creation failed", w.Code)
-	}
+	raw := apiKeyScopedPrefix + strings.Repeat("a", 43)
+	st.key = &store.APICredential{ID: uuid.New(), OwnerID: testUserID, CallerID: &st.row.ID, SellerID: uuid.NewString(), Scopes: []string{"analytics:read"}, TokenHash: hashValue(raw), ExpiresAt: time.Now().Add(time.Hour)}
 	introspect := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/auth/token/introspect", strings.NewReader(`{"token":"`+issued.Token+`","caller_kind":"human"}`))
+		r := httptest.NewRequest(http.MethodPost, "/auth/token/introspect", strings.NewReader(`{"token":"`+raw+`","caller_kind":"human"}`))
 		peer := &x509.Certificate{Subject: pkix.Name{CommonName: "csar-client"}}
 		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{peer}, VerifiedChains: [][]*x509.Certificate{{peer, {Raw: []byte("general service CA")}}}}
 		w := httptest.NewRecorder()
@@ -123,7 +115,7 @@ func TestCallerRegistrationRejectsUntrustedAuthority(t *testing.T) {
 		th.handler.store = st
 		r := httptest.NewRequest(http.MethodPost, "/auth/me/callers", strings.NewReader(body))
 		r.AddCookie(cookie)
-		r.Header.Set("Origin", "https://seller.aurum-sky.net")
+		r.Header.Set("Origin", "https://console.example.test")
 		w := httptest.NewRecorder()
 		th.handler.handleCreateCaller(w, r)
 		if w.Code != 400 || st.row != nil {
