@@ -62,7 +62,7 @@ func TestIdentityWithoutAvatarColumns(t *testing.T) {
 	if err != nil || len(matches) != 1 {
 		t.Fatalf("search: %+v %v", matches, err)
 	}
-	legacy, err := s.CreateLegacyUser(ctx, &store.User{DisplayName: "Legacy"}, []store.OAuthAccount{{Provider: "telegram", ProviderUserID: "998878"}})
+	legacy, err := createImportedUser(ctx, s, &store.User{DisplayName: "Legacy"}, []store.OAuthAccount{{Provider: "telegram", ProviderUserID: "998878"}})
 	if err != nil {
 		t.Fatal(err)
 	}

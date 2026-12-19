@@ -327,7 +327,6 @@ management requires the owner's direct session; revocation closes grant/proofs.
 - Bot verification and account merge flows.
 - Optional admin permissions and service-account management.
 - `POST /svc/authn/users/resolve-links` maps Telegram/Yandex provider ids to authn user ids (mapping only, no profile data, service callers only) for the legacy identity sync.
-- `POST /svc/authn/legacy-users-sync?dry_run=true` (`internal/legacysync`) plans the legacy Mongo users into authn users and Telegram/Yandex links: noop, create, link, split_identity, overridden, blocked (email/phone already on another user, provider already linked, August synthetic Telegram rows) or no_identity. Dry run only; Mongo email and phone are compared, never stored; the report carries no profile data. Gated by `legacy_users_sync` (csar-core authnconfig: `allowed_subjects`, `max_users`, `identity_overrides`) and the router policy `authn-svc-legacy-sync`. Plan: `plans/2026-09-26-legacy-sync-apply-mode.md`.
 
 ## Dependencies
 - PostgreSQL for identity/session state.
@@ -386,9 +385,9 @@ management requires the owner's direct session; revocation closes grant/proofs.
 - Read `internal/store/postgres/audit.go`, `audit_integration_test.go`, and the
   README activation gates. Tests require the guarded local `csar_audit_test` DB.
 
-## Legacy sync session endpoint
-Legacy sync apply uses a separate short-lived connection configured by
-`legacy_users_sync.lock_database_dsn`. Production maps it to the authn session
+## Identity import session endpoint
+Identity import apply uses a separate short-lived connection configured by
+`identity_import.lock_database_dsn`. Production maps it to the authn session
 alias; no fallback to the normal transaction pool is permitted. Acquire/close
 are bounded to5s, close survives request cancellation, and DSN changes require
 a restart. Session poolers must DISCARD ALL on disconnect. This preserves the
@@ -519,11 +518,10 @@ or deployment changes accompany this additive response.
   enablement grants no disclosure. See IDENTITY_POLICY.md for application mapping.
 - Generic identity import binds named source/provider authority to exact service
   identity and verified configured general router TLS. Dry run is default; apply
-  reuses the protected legacy session lock, caps and atomic user/link primitives.
+  reuses the protected session lock, caps and atomic user/link primitives.
   Fresh per-entry checks and durable audit share a transaction. Imported contacts
   never become login authority. Native mTLS/PG and rollback/concurrency tests apply.
 - Matching Core identity-policy loader and startup-only reload guards are required.
-  Existing legacy source remains staged for retirement; no production activation.
 
 ## Per-profile owner admission — review preparation
 

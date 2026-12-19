@@ -143,15 +143,32 @@ func TestIdentityImportCollisionsAndConcurrencyPG(t *testing.T) {
 	}
 }
 
-func TestIdentityImportSharesLegacyLockPG(t *testing.T) {
+func TestIdentityImportLockCompatibilityPG(t *testing.T) {
 	s := auditFixture(t)
-	s.legacySyncConnConfig = s.pool.Config().ConnConfig.Copy()
-	release, ok, err := s.TryLegacyUsersSyncLock(context.Background())
+	s.identityImportConnConfig = s.pool.Config().ConnConfig.Copy()
+	// Keep the lock namespace stable across mixed-version rollouts.
+	conn, err := s.pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	const previousKey int64 = 0x6c65676163797573
+	release, ok, err := s.TryIdentityImportLock(t.Context())
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	defer release()
-	if _, ok, err := s.TryIdentityImportLock(context.Background()); err != nil || ok {
-		t.Fatal("new importer bypassed legacy lock", ok, err)
+	var held bool
+	if err = conn.QueryRow(t.Context(), "SELECT pg_try_advisory_xact_lock($1)", previousKey).Scan(&held); err != nil || held {
+		t.Fatal("incompatible lock", held, err)
 	}
+	if _, ok, err = s.TryIdentityImportLock(t.Context()); err != nil || ok {
+		t.Fatal("second lock acquired", ok, err)
+	}
+	release()
+	again, ok, err := s.TryIdentityImportLock(t.Context())
+	if err != nil || !ok {
+		t.Fatal("release failed", ok, err)
+	}
+	again()
 }

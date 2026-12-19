@@ -160,9 +160,9 @@ func TestValidateReloadDisabledEmailAndSessionLock(t *testing.T) {
 	if err := ValidateReload(startup, next); err != nil {
 		t.Fatalf("inactive email settings rejected: %v", err)
 	}
-	next.LegacyUsersSync.LockDatabaseDSN = "postgres://secret@example.com/authn"
-	err := ValidateReload(startup, next)
-	if err == nil || err.Error() != "legacy_users_sync.lock_database_dsn requires a restart" {
+	startup.IdentityImport = &authnconfig.IdentityImportConfig{Version: 1}
+	next.IdentityImport = &authnconfig.IdentityImportConfig{Version: 1, LockDatabaseDSN: "postgres://secret@example.com/authn"}
+	if err := ValidateReload(startup, next); err == nil || err.Error() != "directory and identity import policy require a restart" {
 		t.Fatalf("session-lock guard changed: %v", err)
 	}
 }
