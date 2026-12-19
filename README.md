@@ -214,14 +214,14 @@ scrape failure rather than a false zero. Configure alert delivery separately.
 Coverage: service-account create/reactivate, policy update, rotation/revoke; personal
 API-key create/revoke. These entries carry safe identifiers/policy projections and
 public-key fingerprints, never key PEMs, personal-key hashes or token prefixes.
-Other sessions, passkeys, profiles, account merge, legacy sync and billing/campaign
+Other sessions, passkeys, profiles, account merge, identity import and billing/campaign
 producer classes are not yet transactional. They retain the existing async emission;
 only exact covered action names suppress post-commit duplicates. Direct store calls
 without a verified handler actor are explicitly marked unattributed.
 
-### Legacy sync and transaction poolers
+### Identity import and transaction poolers
 
-Legacy sync apply needs `legacy_users_sync.lock_database_dsn` pointing at a
+Identity import apply needs `identity_import.lock_database_dsn` pointing at a
 session pool or direct PostgreSQL. In production this is
 `CSAR_AUTHN_LOCK_DATABASE_DSN`, using the `csar_authn_session` Odyssey alias,
 the existing authn user/password and the same real authn database. This adds

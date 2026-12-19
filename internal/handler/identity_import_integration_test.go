@@ -25,7 +25,7 @@ import (
 
 func TestIdentityImportNativeTLSAndTwoSourcesPG(t *testing.T) {
 	f := newCredentialFixture(t)
-	st, err := postgres.New(t.Context(), f.databaseURL, postgres.WithLegacyUsersSyncDSN(f.databaseURL))
+	st, err := postgres.New(t.Context(), f.databaseURL, postgres.WithIdentityImportDSN(f.databaseURL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +118,23 @@ func TestIdentityImportNativeTLSAndTwoSourcesPG(t *testing.T) {
 		request.Records[0].Identities[0].Provider = "email"
 		if code, _, _ := send("svc:"+name, "/svc/authn/identity-import", request); code != 400 {
 			t.Fatal("email identity assertion admitted", code)
+		}
+	}
+}
+
+func TestOnlyGenericIdentityImportRoute(t *testing.T) {
+	h, _, _ := newSessionsHandler(t, nil)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	for _, path := range []string{"/svc/authn/legacy-users-sync", "/svc/authn/identity-import"} {
+		req := httptest.NewRequest(http.MethodPost, path+"?dry_run=true", nil)
+		_, pattern := mux.Handler(req)
+		if path == "/svc/authn/identity-import" {
+			if pattern != "POST "+path {
+				t.Fatalf("missing import route: %s", pattern)
+			}
+		} else if pattern != "" {
+			t.Fatalf("retired route remains: %s", pattern)
 		}
 	}
 }

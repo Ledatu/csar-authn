@@ -26,9 +26,6 @@ func ValidateReload(startup, next *Config) error {
 	if next.OriginRouterPeerCN != startup.OriginRouterPeerCN || !reflect.DeepEqual(startup.Credentials, next.Credentials) {
 		return errors.New("issuer peer and credential profile settings require a restart")
 	}
-	if next.LegacyUsersSync.LockDatabaseDSN != startup.LegacyUsersSync.LockDatabaseDSN {
-		return errors.New("legacy_users_sync.lock_database_dsn requires a restart")
-	}
 
 	wasEnabled := startup.EmailOTP != nil && startup.EmailOTP.Enabled
 	isEnabled := next.EmailOTP != nil && next.EmailOTP.Enabled

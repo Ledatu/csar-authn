@@ -27,15 +27,15 @@ func odysseyFixture(t *testing.T) (*Store, string) {
 	if cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Database != "csar_authn_session" || len(cfg.ConnConfig.Fallbacks) != 0 {
 		t.Fatal("only isolated localhost csar_authn_session accepted")
 	}
-	return &Store{legacySyncConnConfig: cfg.ConnConfig.Copy(), logger: slog.Default()}, dsn
+	return &Store{identityImportConnConfig: cfg.ConnConfig.Copy(), logger: slog.Default()}, dsn
 }
 
-func eventuallyLegacyLock(t *testing.T, s *Store) func() {
+func eventuallyImportLock(t *testing.T, s *Store) func() {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for ctx.Err() == nil {
-		release, ok, err := s.TryLegacyUsersSyncLock(ctx)
+		release, ok, err := s.TryIdentityImportLock(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,34 +48,34 @@ func eventuallyLegacyLock(t *testing.T, s *Store) func() {
 	return nil
 }
 
-func TestLegacySyncLockRejectsMissingSessionDSN(t *testing.T) {
-	if _, ok, err := (&Store{}).TryLegacyUsersSyncLock(context.Background()); err == nil || ok {
+func TestIdentityImportLockRejectsMissingSessionDSN(t *testing.T) {
+	if _, ok, err := (&Store{}).TryIdentityImportLock(context.Background()); err == nil || ok {
 		t.Fatal("missing session endpoint must fail closed")
 	}
 }
 
-func TestLegacySyncLockInvalidDSNIsRedacted(t *testing.T) {
-	_, err := New(context.Background(), "unused", WithLegacyUsersSyncDSN("postgres://user:SECRET@localhost:bad/db"))
+func TestIdentityImportLockInvalidDSNIsRedacted(t *testing.T) {
+	_, err := New(context.Background(), "unused", WithIdentityImportDSN("postgres://user:SECRET@localhost:bad/db"))
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatal("invalid lock DSN must be rejected without exposing it")
 	}
 }
 
-func TestOdysseyLegacyLockExclusionAndCancellation(t *testing.T) {
+func TestOdysseyImportLockExclusionAndCancellation(t *testing.T) {
 	s, _ := odysseyFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	release, ok, err := s.TryLegacyUsersSyncLock(ctx)
+	release, ok, err := s.TryIdentityImportLock(ctx)
 	if err != nil || !ok {
 		t.Fatalf("first lock: ok=%v err=%v", ok, err)
 	}
 	t.Cleanup(release)
-	peer := &Store{legacySyncConnConfig: s.legacySyncConnConfig.Copy(), logger: slog.Default()}
+	peer := &Store{identityImportConnConfig: s.identityImportConnConfig.Copy(), logger: slog.Default()}
 	if peerDSN := os.Getenv("ODYSSEY_TEST_PEER_SESSION_DSN"); peerDSN != "" {
 		// Reuse the same safety guard for a different local pooler.
 		t.Setenv("ODYSSEY_TEST_SESSION_DSN", peerDSN)
 		peer, _ = odysseyFixture(t)
 	}
-	secondRelease, secondOK, secondErr := peer.TryLegacyUsersSyncLock(context.Background())
+	secondRelease, secondOK, secondErr := peer.TryIdentityImportLock(context.Background())
 	if secondRelease != nil {
 		secondRelease()
 	}
@@ -85,11 +85,11 @@ func TestOdysseyLegacyLockExclusionAndCancellation(t *testing.T) {
 	cancel()
 	release()
 	release() // Idempotence must not affect another client's ownership.
-	next := eventuallyLegacyLock(t, peer)
+	next := eventuallyImportLock(t, peer)
 	next()
 }
 
-func TestOdysseyLegacyLockAbruptDisconnectResetsBackend(t *testing.T) {
+func TestOdysseyImportLockAbruptDisconnectResetsBackend(t *testing.T) {
 	s, dsn := odysseyFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -99,7 +99,7 @@ func TestOdysseyLegacyLockAbruptDisconnectResetsBackend(t *testing.T) {
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	var ok bool
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", legacyUsersSyncLockKey).Scan(&ok); err != nil || !ok {
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", identityImportLockKey).Scan(&ok); err != nil || !ok {
 		t.Fatalf("raw lock: ok=%v err=%v", ok, err)
 	}
 	// No PostgreSQL Terminate and no explicit advisory unlock.
@@ -116,7 +116,7 @@ func TestOdysseyLegacyLockAbruptDisconnectResetsBackend(t *testing.T) {
 	for {
 		var count int
 		err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory'
-		 AND classid=$1 AND objid=$2 AND objsubid=1`, legacyUsersSyncLockKey>>32, legacyUsersSyncLockKey&0xffffffff).Scan(&count)
+		 AND classid=$1 AND objid=$2 AND objsubid=1`, identityImportLockKey>>32, identityImportLockKey&0xffffffff).Scan(&count)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,11 +132,11 @@ func TestOdysseyLegacyLockAbruptDisconnectResetsBackend(t *testing.T) {
 	if err := observer.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	release := eventuallyLegacyLock(t, s)
+	release := eventuallyImportLock(t, s)
 	release()
 }
 
-func TestOdysseyLegacyLockIndependentFromBusinessPool(t *testing.T) {
+func TestOdysseyImportLockIndependentFromBusinessPool(t *testing.T) {
 	_, sessionDSN := odysseyFixture(t)
 	u, err := url.Parse(sessionDSN)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestOdysseyLegacyLockIndependentFromBusinessPool(t *testing.T) {
 	u.RawQuery = query.Encode()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	s, err := New(ctx, u.String(), WithLegacyUsersSyncDSN(sessionDSN))
+	s, err := New(ctx, u.String(), WithIdentityImportDSN(sessionDSN))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestOdysseyLegacyLockIndependentFromBusinessPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Release()
-	release, ok, err := s.TryLegacyUsersSyncLock(ctx)
+	release, ok, err := s.TryIdentityImportLock(ctx)
 	if err != nil || !ok {
 		t.Fatalf("lock must not borrow the occupied business pool: ok=%v err=%v", ok, err)
 	}
@@ -180,7 +180,7 @@ func TestOdysseySessionBudgetSaturationIsBounded(t *testing.T) {
 		}
 	}
 	started := time.Now()
-	release, ok, err := s.TryLegacyUsersSyncLock(ctx)
+	release, ok, err := s.TryIdentityImportLock(ctx)
 	if release != nil {
 		release()
 	}

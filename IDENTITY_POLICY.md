@@ -69,7 +69,7 @@ never asserted. A blocked source record can only remove authority.
 No dry_run parameter means dry run. Apply requires `dry_run=false&actions=create`
 (or explicitly allowed link). Dry-run responses are metadata only; they grant no
 account access. Whole-action over-cap writes none of that action. Apply replans
-freshly under the same protected legacy/new session lock. Every entry rechecks
+freshly under the protected session lock. Every entry rechecks
 ownership, target and contact absence while briefly locking users/oauth_accounts
 against concurrent writes (2s lock wait,5s transaction context). Mutation plus audit
 commit together. There is no new table, counter, ownership lease or Redis path.
@@ -84,17 +84,16 @@ not contact fields, provider-user IDs or display metadata.
 
 The Wildberries mapper owns usertelegrams, synthetic Telegram guards and duplicate
 source identity classification before batching. Its Authn requests remain dry-run
-only; Campaigns wire and activation categories are unchanged. Existing legacy
-sync remains until a reviewed receiver/exporter/route cutover; no old-format
-adapter is added to generic Authn. The one-time migrate-users DB writer is not a
-replacement for this controlled operation and must not be run as part of rollout.
+only. Campaigns retains its wire format and activation categories. The generic
+importer is the only supported entry point. Do not run the one-time migrate-users
+DB writer during this rollout.
 
 ## Acceptance and rollout
 
 Native mTLS + disposable PG tests exercise two unrelated sources, actor/provider
 substitution, default dry run and opt-in apply. Store tests cover concurrent writes,
 contact/synthetic guards, exact lock compatibility and mutation/audit rollback.
-Production configuration, deployment and Redis remain unchanged. Future rollout
-must explicitly configure the directory projection/aliases, importer bindings and
-matching STS route, deploy receivers before application adapters, and retain old
-pins/routes until acceptance. Outbound Telegram-ID JWT signing is preserved.
+Deployments must explicitly configure directory projections and aliases, importer
+bindings and a matching STS route. During a rolling upgrade, a previous manifest
+cannot activate a retired endpoint or supply the session DSN to identity import.
+Outbound Telegram-ID JWT signing is preserved.

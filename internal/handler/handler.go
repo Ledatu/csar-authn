@@ -18,7 +18,6 @@ import (
 	"github.com/ledatu/csar-authn/internal/botverify"
 	"github.com/ledatu/csar-authn/internal/config"
 	"github.com/ledatu/csar-authn/internal/emailotp"
-	"github.com/ledatu/csar-authn/internal/legacysync"
 	"github.com/ledatu/csar-authn/internal/oauth"
 	"github.com/ledatu/csar-authn/internal/passkey"
 	"github.com/ledatu/csar-authn/internal/session"
@@ -42,7 +41,6 @@ type Handler struct {
 	stsHandler      *sts.Handler   // nil when STS is not configured
 	authzClient     *AuthzClient   // nil when authz is not configured
 	auditRecorder   audit.Recorder // nil when audit is not configured
-	legacyUsersSync *legacysync.Service
 	logger          *slog.Logger
 	cfg             atomic.Pointer[config.Config]
 }
@@ -51,17 +49,16 @@ type Handler struct {
 // stsHandler, authzClient, and auditRecorder may be nil when their features are not enabled.
 func New(st store.Store, sessionMgr *session.Manager, sessMgr *session.SessionManager, oauthMgr *oauth.Manager, passkeySvc *passkey.Service, emailOTPSender emailotp.Sender, stsHandler *sts.Handler, authzClient *AuthzClient, auditRecorder audit.Recorder, logger *slog.Logger, cfg *config.Config) *Handler {
 	h := &Handler{
-		store:           st,
-		sessionMgr:      sessionMgr,
-		sessMgr:         sessMgr,
-		oauthMgr:        oauthMgr,
-		passkeySvc:      passkeySvc,
-		emailOTPSender:  emailOTPSender,
-		stsHandler:      stsHandler,
-		authzClient:     authzClient,
-		auditRecorder:   auditRecorder,
-		legacyUsersSync: legacysync.NewService(st),
-		logger:          logger,
+		store:          st,
+		sessionMgr:     sessionMgr,
+		sessMgr:        sessMgr,
+		oauthMgr:       oauthMgr,
+		passkeySvc:     passkeySvc,
+		emailOTPSender: emailOTPSender,
+		stsHandler:     stsHandler,
+		authzClient:    authzClient,
+		auditRecorder:  auditRecorder,
+		logger:         logger,
 	}
 	if cfg != nil && cfg.Credentials != nil {
 		h.mutationOrigins = slices.Clone(cfg.Credentials.MutationOrigins)
@@ -191,7 +188,6 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /auth/email-otp/verify", eo.HandleVerify)
 	}
 
-	mux.HandleFunc("POST /svc/authn/legacy-users-sync", h.handleLegacyUsersSync)
 	mux.HandleFunc("POST /svc/authn/identity-import", h.handleIdentityImport)
 
 	// Permissions endpoints (optional, requires authz service).

@@ -21,11 +21,11 @@ import (
 
 // Store implements store.Store backed by PostgreSQL.
 type Store struct {
-	pool                 *pgxpool.Pool
-	logger               *slog.Logger
-	outbox               *audit.PGOutbox
-	legacySyncDSN        string
-	legacySyncConnConfig *pgx.ConnConfig
+	pool                     *pgxpool.Pool
+	logger                   *slog.Logger
+	outbox                   *audit.PGOutbox
+	identityImportDSN        string
+	identityImportConnConfig *pgx.ConnConfig
 }
 
 // Option configures the PostgreSQL store.
@@ -36,10 +36,10 @@ func WithLogger(l *slog.Logger) Option {
 	return func(s *Store) { s.logger = l }
 }
 
-// WithLegacyUsersSyncDSN selects a session-pooled or direct connection for
-// the cross-replica legacy sync lock. It must never use transaction pooling.
-func WithLegacyUsersSyncDSN(dsn string) Option {
-	return func(s *Store) { s.legacySyncDSN = dsn }
+// WithIdentityImportDSN selects a session-pooled or direct connection for
+// the cross-replica identity import lock. It must never use transaction pooling.
+func WithIdentityImportDSN(dsn string) Option {
+	return func(s *Store) { s.identityImportDSN = dsn }
 }
 
 // New creates a new PostgreSQL store and verifies the connection.
@@ -51,15 +51,15 @@ func New(ctx context.Context, dsn string, opts ...Option) (*Store, error) {
 		opt(s)
 	}
 
-	if s.legacySyncDSN != "" {
-		lockCfg, err := pgxpool.ParseConfig(s.legacySyncDSN)
+	if s.identityImportDSN != "" {
+		lockCfg, err := pgxpool.ParseConfig(s.identityImportDSN)
 		if err != nil {
-			return nil, fmt.Errorf("invalid legacy_users_sync.lock_database_dsn")
+			return nil, fmt.Errorf("invalid identity_import.lock_database_dsn")
 		}
-		s.legacySyncConnConfig = lockCfg.ConnConfig.Copy()
+		s.identityImportConnConfig = lockCfg.ConnConfig.Copy()
 		// This is a one-purpose connection; it has no reusable statement cache.
-		s.legacySyncConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
-		s.legacySyncDSN = ""
+		s.identityImportConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+		s.identityImportDSN = ""
 	}
 
 	pool, err := pgutil.NewPool(ctx, dsn, pgutil.WithLogger(s.logger))
