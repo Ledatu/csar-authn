@@ -39,9 +39,9 @@ func TestGenericMigrationPreservesLegacyAndInterruptedDDL(t *testing.T) {
 	}
 	// Restore exactly the pre-030 physical schema; historical migration SQL is reused
 	// unchanged. Snapshot IDs, hashes, consent, deadlines, bindings, spent state/audit.
-	if _, err := s.pool.Exec(t.Context(), `DROP TABLE credential_authorization_requests,credential_secrets,credential_grants;
+	if _, err := s.pool.Exec(t.Context(), `DROP VIEW credential_key_history; DROP TABLE credential_authorization_requests,credential_secrets,credential_grants;
  DROP FUNCTION protect_credential_authority(),protect_credential_request();
- DELETE FROM schema_migrations WHERE name IN ('030_universal_credentials','031_imported_resource_keys')`); err != nil {
+ DELETE FROM schema_migrations WHERE name IN ('030_universal_credentials','031_imported_resource_keys','032_credential_key_history')`); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := func() string {
@@ -64,7 +64,17 @@ func TestGenericMigrationPreservesLegacyAndInterruptedDDL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(t.Context(), migrations[len(migrations)-2].Up); err != nil {
+	var ddl string
+	for _, migration := range migrations {
+		if migration.Name == "030_universal_credentials" {
+			ddl = migration.Up
+			break
+		}
+	}
+	if ddl == "" {
+		t.Fatal("missing universal migration")
+	}
+	if _, err := tx.Exec(t.Context(), ddl); err != nil {
 		_ = tx.Rollback(t.Context())
 		t.Fatal(err)
 	}

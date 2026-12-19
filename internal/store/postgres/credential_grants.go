@@ -327,3 +327,15 @@ func (s *Store) IssueCredentialResource(ctx context.Context, owner, id uuid.UUID
 }
 
 const apiCredentialCountSQL = `SELECT (SELECT count(*) FROM seller_api_credentials k WHERE owner_user_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND NOT EXISTS (SELECT 1 FROM credential_grants g WHERE g.id=k.id AND g.imported AND g.owner_user_id=k.owner_user_id))+(SELECT count(*) FROM credential_grants WHERE owner_user_id=$1 AND credential_kind='api_key' AND revoked_at IS NULL AND expires_at>clock_timestamp())`
+
+func (s *Store) ListCredentialHistory(ctx context.Context, owner uuid.UUID, offset, limit int) ([]store.CredentialKeyHistory, error) {
+	if owner == uuid.Nil || offset < 0 || offset >= store.CredentialHistoryLimit || limit < 1 || limit > store.CredentialHistoryLimit-offset {
+		return nil, store.ErrCredentialInvalid
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,resource_id,label,scopes,created_at,expires_at,last_used_at,revoked_at
+ FROM credential_key_history WHERE owner_user_id=$1 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, owner, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[store.CredentialKeyHistory])
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/ledatu/csar-authn/internal/store"
 	"github.com/ledatu/csar-core/authnconfig"
 )
@@ -88,5 +89,52 @@ func TestCredentialConsentProjectionRejectsAmbiguousQueriesPG(t *testing.T) {
 	f.u.list(w, req)
 	if w.Code != 401 {
 		t.Fatal("owner session missing")
+	}
+}
+
+func TestInactiveCredentialHistoryPG(t *testing.T) {
+	f := newCredentialFixture(t)
+	db, err := pgx.Connect(t.Context(), f.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	_, err = db.Exec(t.Context(), `INSERT INTO seller_api_credentials(id,owner_user_id,seller_id,label,token_hash,token_prefix,created_at,expires_at,revoked_at,scopes)
+ SELECT gen_random_uuid(),$1,'north','Archived '||i,repeat(i::text,64),'never-return',now()-i*interval '1 day',
+ CASE WHEN i=2 THEN now()-interval '1 hour' ELSE now()+interval '1 hour' END,
+ CASE WHEN i=1 THEN now() END,ARRAY['adverts:read'] FROM generate_series(1,3) i`, f.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/auth/me/credentials?view=history&kind=api_key"
+	for i, q := range []string{"&offset=0&limit=1", "&offset=1&limit=1", "&offset=2&limit=1"} {
+		w := f.send(t, "GET", path+q, nil, f.u.list, true)
+		var out struct {
+			Items []store.CredentialKeyHistory `json:"items"`
+		}
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &out) != nil || strings.Contains(w.Body.String(), "never-return") || strings.Contains(w.Body.String(), "hash") {
+			t.Fatal("unsafe history", w.Code)
+		}
+		if i == 2 {
+			if len(out.Items) != 0 {
+				t.Fatal("active record leaked")
+			}
+			continue
+		}
+		if len(out.Items) != 1 || out.Items[0].ResourceID != "north" || (out.Items[0].RevokedAt != nil) != (i == 0) || (out.Items[0].ExpiresAt.Before(time.Now())) != (i == 1) {
+			t.Fatal("incorrect history")
+		}
+	}
+	if rows, err := f.st.ListCredentialHistory(t.Context(), uuid.New(), 0, 1); err != nil || len(rows) != 0 {
+		t.Fatal("foreign history")
+	}
+	for _, q := range []string{"&limit=0", "&limit=101", "&offset=-1", "&offset=99&limit=2", "&view=consent", "&kind=oauth_access", "&owner=foreign"} {
+		if w := f.send(t, "GET", path+q, nil, f.u.list, true); w.Code != 400 {
+			t.Fatal(q, w.Code)
+		}
 	}
 }
