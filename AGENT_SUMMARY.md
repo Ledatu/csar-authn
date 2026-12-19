@@ -545,3 +545,8 @@ require a matching prefix and cannot issue keys, proofs or OAuth tokens.
 During the transition both owner revoke paths fence access. Skip imported
 records in the old list and count each key once. Do not downgrade readers after
 the data move. No credential data is imported at service startup.
+
+Schema 032 provides a read-only history of inactive prior keys and imported
+grants, scoped to the direct owner. GET /auth/me/credentials?view=history&kind=api_key
+returns at most 100 records with deterministic ordering, optional offset and limit.
+The projection excludes credential material, binding data and live authority.

@@ -578,6 +578,23 @@ ALTER TABLE credential_grants ADD COLUMN imported boolean NOT NULL DEFAULT false
   AND jsonb_array_length(constraints#>'{selection,resources}')=1
   AND jsonb_array_length(constraints->'namespaces')=1));
 `},
+	{Name: "032_credential_key_history", Up: `
+-- A read-only metadata projection. A migrated credential has exactly one
+-- authoritative lifecycle, even if its original record is still retained.
+CREATE VIEW credential_key_history AS
+ SELECT k.owner_user_id,k.id,k.seller_id AS resource_id,k.label,k.scopes,
+        k.created_at,k.expires_at,k.last_used_at,k.revoked_at
+ FROM seller_api_credentials k
+ WHERE (k.revoked_at IS NOT NULL OR k.expires_at<=statement_timestamp())
+   AND NOT EXISTS (SELECT 1 FROM credential_grants g WHERE g.id=k.id AND g.owner_user_id=k.owner_user_id AND g.imported)
+ UNION ALL
+ SELECT g.owner_user_id,g.id,g.constraints#>>'{selection,resources,0,id}',g.label,
+        ARRAY(SELECT jsonb_array_elements_text(g.constraints->'scopes')),
+        g.created_at,g.expires_at,g.last_used_at,g.revoked_at
+ FROM credential_grants g
+ WHERE g.imported AND g.credential_kind='api_key'
+   AND (g.revoked_at IS NOT NULL OR g.expires_at<=statement_timestamp());
+`},
 }
 
 // runMigrations applies pending schema migrations using the shared runner.

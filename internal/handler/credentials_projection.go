@@ -156,3 +156,45 @@ func (u *credentialIssuer) listConsent(w http.ResponseWriter, r *http.Request, o
 	}
 	httpx.WriteJSON(w, http.StatusOK, json.RawMessage(encoded))
 }
+
+func (u *credentialIssuer) listKeyHistory(w http.ResponseWriter, r *http.Request, owner uuid.UUID) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(r.URL.RawQuery) > 4096 || !uniqueParams(q) || q.Get("view") != "history" || q.Get("kind") != string(caller.APIKey) {
+		credentialError(w, 400)
+		return
+	}
+	offset, limit := 0, store.CredentialHistoryLimit
+	for k := range q {
+		switch k {
+		case "view", "kind":
+			continue
+		case "offset":
+			offset, err = strconv.Atoi(q.Get(k))
+		case "limit":
+			limit, err = strconv.Atoi(q.Get(k))
+		default:
+			credentialError(w, 400)
+			return
+		}
+		if err != nil {
+			credentialError(w, 400)
+			return
+		}
+	}
+	if offset < 0 || offset >= store.CredentialHistoryLimit || limit < 1 || limit > store.CredentialHistoryLimit-offset {
+		credentialError(w, 400)
+		return
+	}
+	reader, ok := u.store.(store.CredentialHistoryReader)
+	if !ok {
+		credentialError(w, 503)
+		return
+	}
+	items, err := reader.ListCredentialHistory(r.Context(), owner, offset, limit)
+	if err != nil {
+		credentialError(w, 503)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, 200, map[string]any{"items": items})
+}

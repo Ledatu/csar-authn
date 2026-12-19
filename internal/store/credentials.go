@@ -232,3 +232,21 @@ type CredentialCapacity struct{ APIKeys, Connections int }
 type CredentialCapacityReader interface {
 	CredentialCapacity(context.Context, uuid.UUID) (CredentialCapacity, error)
 }
+
+// CredentialKeyHistory contains inactive metadata only. It cannot authorize a request.
+type CredentialKeyHistory struct {
+	ID         uuid.UUID  `json:"id"`
+	ResourceID string     `json:"resource_id"`
+	Label      string     `json:"label"`
+	Scopes     []string   `json:"scopes"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+}
+
+const CredentialHistoryLimit = 100
+
+type CredentialHistoryReader interface {
+	ListCredentialHistory(context.Context, uuid.UUID, int, int) ([]CredentialKeyHistory, error)
+}

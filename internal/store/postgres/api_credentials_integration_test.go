@@ -21,7 +21,7 @@ func TestAPICredentialScopesMigrationAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Recreate the immediately preceding schema to prove existing keys are not broadened.
-	if _, err = s.pool.Exec(ctx, `ALTER TABLE seller_api_credentials DROP COLUMN scopes`); err != nil {
+	if _, err = s.pool.Exec(ctx, `DROP VIEW credential_key_history; ALTER TABLE seller_api_credentials DROP COLUMN scopes`); err != nil {
 		t.Fatal(err)
 	}
 	oldID := uuid.New()

@@ -142,6 +142,10 @@ func (u *credentialIssuer) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if r.URL.Query().Get("view") == "history" {
+		u.listKeyHistory(w, r, owner.ID)
+		return
+	}
 	if r.URL.Query().Has("view") {
 		u.listConsent(w, r, owner.ID)
 		return
