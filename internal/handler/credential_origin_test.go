@@ -30,9 +30,9 @@ func TestOwnerMutationOrigins(t *testing.T) {
 		}
 	}
 }
-func TestCallerAndKeyMutationsRequireOneOrigin(t *testing.T) {
-	th, _, cookie := apiKeyScopeHarness(t)
-	for _, fn := range []http.HandlerFunc{th.handler.handleCreateCaller, th.handler.handleRevokeCaller, th.handler.handleRevokeAPIKey} {
+func TestCallerMutationsRequireOneOrigin(t *testing.T) {
+	th, _, cookie := callerOwnerHarness(t)
+	for _, fn := range []http.HandlerFunc{th.handler.handleCreateCaller, th.handler.handleRevokeCaller} {
 		r := httptest.NewRequest("DELETE", "/", nil)
 		r.AddCookie(cookie)
 		for range 2 {

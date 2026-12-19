@@ -26,6 +26,7 @@ const CredentialOAuthLimit = 100
 const MaxCredentialJSONBytes = 128 << 10
 
 var (
+	ErrAPICredentialLimit        = errors.New("active API credential limit reached")
 	ErrCredentialConnectionLimit = errors.New("active connection credential limit reached")
 	ErrCredentialInvalid         = errors.New("invalid credential state or binding")
 	ErrCredentialRequestLimit    = errors.New("credential authorization capacity reached")

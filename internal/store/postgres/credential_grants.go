@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/ledatu/csar-authn/internal/store"
 	"github.com/ledatu/csar-core/audit"
 	"github.com/ledatu/csar-core/caller"
@@ -326,7 +326,7 @@ func (s *Store) IssueCredentialResource(ctx context.Context, owner, id uuid.UUID
 	})
 }
 
-const apiCredentialCountSQL = `SELECT (SELECT count(*) FROM seller_api_credentials k WHERE owner_user_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND NOT EXISTS (SELECT 1 FROM credential_grants g WHERE g.id=k.id AND g.imported AND g.owner_user_id=k.owner_user_id))+(SELECT count(*) FROM credential_grants WHERE owner_user_id=$1 AND credential_kind='api_key' AND revoked_at IS NULL AND expires_at>clock_timestamp())`
+const apiCredentialCountSQL = `SELECT count(*) FROM credential_grants WHERE owner_user_id=$1 AND credential_kind='api_key' AND revoked_at IS NULL AND expires_at>clock_timestamp()`
 
 func (s *Store) ListCredentialHistory(ctx context.Context, owner uuid.UUID, offset, limit int) ([]store.CredentialKeyHistory, error) {
 	if owner == uuid.Nil || offset < 0 || offset >= store.CredentialHistoryLimit || limit < 1 || limit > store.CredentialHistoryLimit-offset {

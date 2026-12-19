@@ -310,20 +310,8 @@ management requires the owner's direct session; revocation closes grant/proofs.
   reactivation, key rotation, or policy edit affects subsequent exchanges on
   every replica; a database read error fails closed for database accounts.
   Already-issued tokens remain valid through their expiry.
-- Seller personal API keys: cookie-session creation/list/revocation, hashed
-  storage with a five-active-key cap and 90-day expiry, per-requested-scope
-  current module permissions at creation, and mTLS-only introspection for the
-  router. `POST /auth/me/api-keys` accepts optional `scopes`: `adverts:read`
-  `analytics:read` and/or `advertising:read`; omission preserves advert-only consent. Empty/null,
-  duplicate and unsupported selections fail. Migration 021 backfills legacy
-  rows/defaults to advert-only; introspection returns stored scopes unchanged.
-  Migration 022 adds only the Advertising consent vocabulary; existing rows
-  and defaults are unchanged. Advertising requires current `massAdvert.read`.
-  Analytics- or Advertising-containing keys use `aurum_pat_v2_` so legacy introspectors reject
-  their different length instead of assigning hardcoded advert access. Mixed
-  replicas can reject new keys until upgrade convergence; rollback fails closed.
-  Earlier scope-aware replicas reject unknown Advertising consent, preserving
-  fail-closed rollback. Source only: no keys issued or production migration applied.
+- Resource keys use the generic credential service for consent, revocation,
+  caller binding, capacity and introspection. Inactive history has no authority.
 - Bot verification and account merge flows.
 - Optional admin permissions and service-account management.
 - `POST /svc/authn/users/resolve-links` maps Telegram/Yandex provider ids to authn user ids (mapping only, no profile data, service callers only) for the legacy identity sync.
@@ -542,9 +530,8 @@ Schema 031 permits an absent caller only for immutable imported API keys
 restricted to one selected resource. Existing registrations remain authoritative.
 An unregistered client stays unknown with legacy assurance. Imported profiles
 require a matching prefix and cannot issue keys, proofs or OAuth tokens.
-During the transition both owner revoke paths fence access. Skip imported
-records in the old list and count each key once. Do not downgrade readers after
-the data move. No credential data is imported at service startup.
+Only credential grants participate in key authentication, capacity and revocation.
+Never downgrade to a reader that could revive a revoked key from historical data.
 
 Schema 032 provides a read-only history of inactive prior keys and imported
 grants, scoped to the direct owner. GET /auth/me/credentials?view=history&kind=api_key

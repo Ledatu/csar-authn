@@ -28,8 +28,10 @@ func TestTransactionalProducersRetainRequestIdentity(t *testing.T) {
 	if err := s.CreateCaller(ctx, registered, 20); err != nil {
 		t.Fatal(err)
 	}
-	key := &store.APICredential{ID: uuid.New(), OwnerID: u.ID, CallerID: &registered.ID, SellerID: uuid.NewString(), Label: "synthetic", TokenHash: strings.Repeat("f", 64), Prefix: "test-only-prefix", Scopes: []string{store.APIKeyScopeAnalyticsRead}, ExpiresAt: time.Now().Add(time.Hour)}
-	if err := s.CreateAPICredential(ctx, key, 5); err != nil {
+	g, _ := genericGrant(t, s, caller.APIKey)
+	g.OwnerID, g.CallerID = u.ID, registered.ID
+	secret := genericSecret(&g, store.SecretAccess, g.ExpiresAt)
+	if err := s.CreateCredentialGrant(ctx, &g, []store.CredentialSecret{secret}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateOrReactivateServiceAccount(ctx, &store.ServiceAccount{Name: "test:audit", PublicKeyPEM: "test-only-public-key", AllowedAudiences: []string{"test"}, TokenTTL: time.Minute}); err != nil {
@@ -53,7 +55,7 @@ func TestTransactionalProducersRetainRequestIdentity(t *testing.T) {
 		if e.Caller == nil || *e.Caller != *id || e.Actor != u.ID.String() || e.RequestID != "request:1" || e.TraceID != "01000000000000000000000000000000" || e.Service != "csar-authn" || e.ID == "" || e.CreatedAt.IsZero() {
 			t.Fatal("durable producer lost verified request context", e.Action)
 		}
-		if strings.Contains(string(raw), key.TokenHash) || strings.Contains(string(raw), key.Prefix) || strings.Contains(string(raw), "test-only-public-key") {
+		if strings.Contains(string(raw), secret.TokenHash) || strings.Contains(string(raw), "test-only-public-key") {
 			t.Fatal("outbox contains credential material")
 		}
 		seen[e.Action] = true
@@ -61,7 +63,7 @@ func TestTransactionalProducersRetainRequestIdentity(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"credentials.caller.create", "credentials.caller.bind", "api_key.create", "service_account.create"} {
+	for _, action := range []string{"credentials.caller.create", "credentials.grant.create", "service_account.create"} {
 		if !seen[action] {
 			t.Fatal("producer missing", action)
 		}

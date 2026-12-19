@@ -74,9 +74,6 @@ func TestGenericCredentialConsentIsolationAndRevocation(t *testing.T) {
 	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM registered_caller_credentials WHERE credential_id=$1`, g.ID.String()).Scan(&bindings); err != nil || bindings != 0 {
 		t.Fatal("generic grant gained second authority", err)
 	}
-	if _, err := s.FindAPICredentialByHash(t.Context(), x.TokenHash); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("legacy reader adopted new token", err)
-	}
 	if _, err := s.FindCredentialSecret(t.Context(), x.TokenHash, store.SecretRefresh, 1); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("purpose fallback", err)
 	}
@@ -299,19 +296,23 @@ func TestGenericOAuthConcurrentRefreshFailsClosed(t *testing.T) {
 	assertMissingSecret(t, s, a)
 }
 
-func TestGenericCredentialMixedCapsAndCallerRevocation(t *testing.T) {
+func TestGenericCredentialConcurrentCapAndCallerRevocation(t *testing.T) {
 	s := auditFixture(t)
 	g, c := genericGrant(t, s, caller.APIKey)
 	if err := s.CreateCaller(t.Context(), c, 20); err != nil {
 		t.Fatal(err)
 	}
-	var old *store.APICredential
+	var existing store.CredentialSecret
 	for range 4 {
-		old = &store.APICredential{ID: uuid.New(), OwnerID: g.OwnerID, CallerID: &c.ID, SellerID: "old-seller", Label: "legacy", TokenHash: genericHash(), Prefix: "old", ExpiresAt: g.ExpiresAt}
-		if err := s.CreateAPICredential(t.Context(), old, 5); err != nil {
+		key := g
+		key.ID = uuid.New()
+		existing = genericSecret(&key, store.SecretAccess, key.ExpiresAt)
+		if err := s.CreateCredentialGrant(t.Context(), &key, []store.CredentialSecret{existing}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
+	other := g
+	other.ID = uuid.New()
 	newSecret := genericSecret(&g, store.SecretAccess, g.ExpiresAt)
 	start, results := make(chan struct{}), make(chan error, 2)
 	go func() {
@@ -320,10 +321,7 @@ func TestGenericCredentialMixedCapsAndCallerRevocation(t *testing.T) {
 	}()
 	go func() {
 		<-start
-		key := *old
-		key.ID = uuid.New()
-		key.TokenHash = genericHash()
-		results <- s.CreateAPICredential(t.Context(), &key, 5)
+		results <- s.CreateCredentialGrant(t.Context(), &other, []store.CredentialSecret{genericSecret(&other, store.SecretAccess, other.ExpiresAt)}, nil)
 	}()
 	close(start)
 	success := 0
@@ -336,26 +334,13 @@ func TestGenericCredentialMixedCapsAndCallerRevocation(t *testing.T) {
 		}
 	}
 	if success != 1 {
-		t.Fatal("mixed family cap raced", success)
-	}
-	// Ensure a generic parent exists even if the old family won the cap race.
-	if _, err := s.FindCredentialSecret(t.Context(), newSecret.TokenHash, newSecret.Purpose, 1); errors.Is(err, store.ErrNotFound) {
-		if _, err := s.RevokeAPICredential(t.Context(), g.OwnerID, old.ID); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.CreateCredentialGrant(t.Context(), &g, []store.CredentialSecret{newSecret}, nil); err != nil {
-			t.Fatal(err)
-		}
-	} else if err != nil {
-		t.Fatal(err)
+		t.Fatal("key cap raced", success)
 	}
 	if _, err := s.RevokeCaller(t.Context(), g.OwnerID, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertMissingSecret(t, s, newSecret)
-	if _, err := s.FindAPICredentialByHash(t.Context(), old.TokenHash); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("legacy key survived caller revoke", err)
-	}
+	assertMissingSecret(t, s, existing)
 }
 
 func TestGenericGrantCreationAndOwnerMergeAuditAtomicity(t *testing.T) {

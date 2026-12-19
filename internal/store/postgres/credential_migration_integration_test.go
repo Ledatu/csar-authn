@@ -16,8 +16,11 @@ func TestGenericMigrationPreservesLegacyAndInterruptedDDL(t *testing.T) {
 	if err := s.CreateCaller(t.Context(), c, 20); err != nil {
 		t.Fatal(err)
 	}
-	old := &store.APICredential{ID: uuid.New(), OwnerID: g.OwnerID, CallerID: &c.ID, SellerID: "old-seller", Label: "old-key", TokenHash: genericHash(), Prefix: "legacy", ExpiresAt: g.ExpiresAt}
-	if err := s.CreateAPICredential(t.Context(), old, 5); err != nil {
+	oldID := uuid.New()
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO seller_api_credentials(id,owner_user_id,seller_id,label,token_hash,token_prefix,expires_at) VALUES($1,$2,'prior','prior',$3,'prior',$4)`, oldID, g.OwnerID, genericHash(), g.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO registered_caller_credentials(credential_kind,credential_id,caller_id,owner_user_id) VALUES('api_key',$1,$2,$3)`, oldID.String(), c.ID, g.OwnerID); err != nil {
 		t.Fatal(err)
 	}
 	mg := uuid.New()
@@ -96,9 +99,11 @@ func TestGenericMigrationPreservesLegacyAndInterruptedDDL(t *testing.T) {
 	if after := snapshot(); after != before {
 		t.Fatal("additive migration rewrote legacy authority or audit")
 	}
-	if _, err := s.FindAPICredentialByHash(t.Context(), old.TokenHash); err != nil {
-		t.Fatal("old key unreadable", err)
+	var n int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM credential_grants WHERE id=$1`, oldID).Scan(&n); err != nil || n != 0 {
+		t.Fatal("historical record gained authority", err)
 	}
+
 }
 
 func TestGenericOAuthAndLegacyShareConnectionCap(t *testing.T) {
