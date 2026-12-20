@@ -37,8 +37,11 @@ func (s *Store) createCallerTx(ctx context.Context, tx pgx.Tx, c *store.Caller, 
 	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, c.OwnerID).Scan(&owner); err != nil {
 		return err
 	}
+	if _, err := s.archiveIdleCallersTx(ctx, tx, c.OwnerID); err != nil {
+		return err
+	}
 	var count int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM registered_callers WHERE owner_user_id=$1 AND revoked_at IS NULL`, c.OwnerID).Scan(&count); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM registered_callers WHERE owner_user_id=$1 AND revoked_at IS NULL AND archived_at IS NULL`, c.OwnerID).Scan(&count); err != nil {
 		return err
 	}
 	if count >= maxActive {
@@ -52,8 +55,8 @@ VALUES($1,$2,$3,$4) RETURNING created_at`, c.ID, c.OwnerID, c.Kind, c.Label).Sca
 }
 
 func (s *Store) ListActiveCallers(ctx context.Context, owner uuid.UUID) ([]store.Caller, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,owner_user_id,caller_kind,label,created_at FROM registered_callers
-WHERE owner_user_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 100`, owner)
+	rows, err := s.pool.Query(ctx, `SELECT id,owner_user_id,caller_kind,label,created_at FROM registered_callers c
+WHERE owner_user_id=$1 AND revoked_at IS NULL AND archived_at IS NULL AND NOT (`+idleCallerSQL+`) ORDER BY created_at DESC,id DESC LIMIT 100`, owner)
 	if err != nil {
 		return nil, err
 	}

@@ -89,6 +89,13 @@ func (s *Store) createCredentialGrantTx(ctx context.Context, tx pgx.Tx, g *store
 	if err := lockCredentialCallerTx(ctx, tx, g.OwnerID, g.CallerID); err != nil {
 		return err
 	}
+	c, err := scanOAuthCaller(tx.QueryRow(ctx, `SELECT id,owner_user_id,caller_kind,label,created_at FROM registered_callers WHERE id=$1`, g.CallerID))
+	if err != nil {
+		return err
+	}
+	if err = s.restoreCallerTx(ctx, tx, c); err != nil {
+		return err
+	}
 	if len(secrets) != 1 || secrets[0].ParentID != nil || (secrets[0].Purpose != store.SecretAccess && secrets[0].Purpose != store.SecretCode) || secrets[0].Purpose == store.SecretAccess && g.ClientBinding != nil || secrets[0].Purpose == store.SecretCode && g.ClientBinding == nil {
 		return store.ErrCredentialInvalid
 	}

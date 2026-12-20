@@ -132,8 +132,20 @@ func (s *Store) ApproveCredentialAuthorization(ctx context.Context, id, browserH
 				return store.ErrCredentialInvalid
 			}
 		}
+		automatic := fresh != nil
+		if automatic {
+			fresh, err = s.reuseOAuthCallerTx(ctx, tx, &copyGrant, fresh, true)
+			if err != nil {
+				return err
+			}
+		}
 		if err := s.createCredentialGrantTx(ctx, tx, &copyGrant, []store.CredentialSecret{code}, fresh); err != nil {
 			return err
+		}
+		if automatic && fresh != nil {
+			if _, err := tx.Exec(ctx, `UPDATE registered_callers SET oauth_client_id=$2 WHERE id=$1`, copyGrant.CallerID, request.ClientBinding.ClientID); err != nil {
+				return err
+			}
 		}
 		if err := approvePublicClientTx(ctx, tx, request.ClientBinding.ClientID); err != nil {
 			return err

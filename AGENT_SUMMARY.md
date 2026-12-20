@@ -1,3 +1,18 @@
+## Owner-scoped OAuth caller reuse and archival
+
+Automatic OAuth approvals reuse an owner/client_id relationship under the existing
+owner transaction lock. Canonical candidates require exclusive recorded OAuth
+history, never matching labels. Old grants, caller bindings, scopes, TTL and
+assurance are preserved. Existing explicit caller selection remains compatible.
+Archived identities retain history, carry no active grants and do not consume the
+registration cap. Explicit empty registrations have 24 hours before archival.
+Historical registered credential bindings are excluded from automatic archival.
+The same operation runs during registration and is filtered from the owner list.
+reconcile-callers previews with per-owner rollback by default and supports --apply.
+It records canonical OAuth relationships and archives idle rows with durable audit.
+No grants, secrets or historical binding rows are rewritten. Deploy the schema-
+compatible Authn wave before running the operator from its primary-branch image.
+
 ## Owner mutations and personal key transition
 
 Caller registration and revocation, credential management and historical key
