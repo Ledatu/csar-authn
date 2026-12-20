@@ -476,3 +476,18 @@ No successful authorization event or grant is fabricated for a failed attempt.
 Deploy a compatible Core schema/helper and Authn receiver before publishing a
 configuration containing this new registry. Runtime policy remains startup-only;
 source merge is not a production activation.
+
+### Caller lifecycle maintenance
+
+Automatic OAuth approvals reuse a caller for the same owner and exact client ID.
+Separate grants retain independent consent and revocation. Explicit caller IDs
+remain accepted. Display names do not establish client identity.
+
+After deploying migration 033, run `reconcile-callers` from the published Authn
+image using its normal `CSAR_AUTHN_DATABASE_DSN` environment. The default previews
+and rolls back each owner transaction. `--apply` records canonical OAuth relations
+and archives idle callers, retaining historical rows and transactional audit.
+It never changes grants, secrets, scopes, expiry, trust or credential bindings.
+Existing credential bindings prevent archival. New standalone registrations have
+a 24-hour grace period. Repeating the operation is safe. Old authority handlers
+must remain retired. No secret values belong in command arguments or receipts.

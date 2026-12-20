@@ -595,6 +595,11 @@ CREATE VIEW credential_key_history AS
  WHERE g.imported AND g.credential_kind='api_key'
    AND (g.revoked_at IS NOT NULL OR g.expires_at<=statement_timestamp());
 `},
+	{Name: "033_oauth_caller_lifecycle", Up: `
+ALTER TABLE registered_callers ADD COLUMN oauth_client_id text, ADD COLUMN archived_at timestamptz;
+CREATE UNIQUE INDEX registered_callers_oauth_client ON registered_callers(owner_user_id,oauth_client_id)
+ WHERE revoked_at IS NULL AND oauth_client_id IS NOT NULL;
+`},
 }
 
 // runMigrations applies pending schema migrations using the shared runner.
