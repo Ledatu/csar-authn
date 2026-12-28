@@ -129,8 +129,9 @@ func (u *credentialIssuer) publicAuthorize(w http.ResponseWriter, r *http.Reques
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	// Accept ui_locales as a display hint only. The consent UI selects its own locale.
 	for k := range q {
-		if !slices.Contains([]string{"response_type", "client_id", "redirect_uri", "scope", "resource", "code_challenge", "code_challenge_method", "state"}, k) {
+		if !slices.Contains([]string{"response_type", "client_id", "redirect_uri", "scope", "resource", "code_challenge", "code_challenge_method", "state", "ui_locales"}, k) {
 			oauthError(w, http.StatusBadRequest, "invalid_request")
 			return
 		}

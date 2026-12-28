@@ -84,7 +84,23 @@ func TestPreRegisteredOAuthRejectsUnsafeStartupMetadata(t *testing.T) {
 }
 func TestPreRegisteredOAuthFullConsentTokenAndRefreshPG(t *testing.T) {
 	f := newPublicCredentialFixture(t)
-	entry := authnconfig.CredentialOAuthClient{ClientID: f.clientID, ClientName: "Self-declared app", RedirectURIs: []string{"http://127.0.0.1:4000/callback"}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}, AuthMethod: "none"}
+	runPreRegisteredConsentPG(t, f, authnconfig.CredentialOAuthClient{ClientID: f.clientID, ClientName: "Self-declared app", RedirectURIs: []string{"http://127.0.0.1:4000/callback"}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}, AuthMethod: "none"})
+}
+
+func TestPreRegisteredWebOAuthWithUILocalesPG(t *testing.T) {
+	f := newPublicCredentialFixture(t)
+	f.clientID = "https://client.example.test/web.json"
+	f.callbackURI = "https://client.example.test/oauth/callback"
+	f.uiLocales = "ru-RU en"
+	runPreRegisteredConsentPG(t, f, authnconfig.CredentialOAuthClient{
+		ClientID: f.clientID, ClientName: "Self-declared app", ApplicationType: "web",
+		RedirectURIs: []string{f.callback()}, GrantTypes: []string{"authorization_code", "refresh_token"},
+		ResponseTypes: []string{"code"}, AuthMethod: "none",
+	})
+}
+
+func runPreRegisteredConsentPG(t *testing.T, f *publicCredentialFixture, entry authnconfig.CredentialOAuthClient) {
+	t.Helper()
 	f.u.cfg.PublicOAuth.PreRegisteredClients = []authnconfig.CredentialOAuthClient{entry}
 	if err := f.u.loadPreRegisteredClients(); err != nil {
 		t.Fatal(err)
