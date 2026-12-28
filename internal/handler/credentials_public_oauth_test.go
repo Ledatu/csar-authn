@@ -29,6 +29,7 @@ type publicCredentialFixture struct {
 	clientID           string
 	expectedClientName string
 	callbackURI        string
+	uiLocales          string
 }
 
 func newPublicCredentialFixture(t *testing.T) *publicCredentialFixture {
@@ -63,10 +64,16 @@ func (f *publicCredentialFixture) callback() string {
 	}
 	return "http://127.0.0.1:4999/callback"
 }
+func (f *publicCredentialFixture) authorizeQuery() url.Values {
+	q := url.Values{"response_type": {"code"}, "client_id": {f.clientID}, "redirect_uri": {f.callback()}, "scope": {"facts:read"}, "resource": {"https://workspace.example.test/"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(strings.Repeat("A", 43))}, "code_challenge_method": {"S256"}, "state": {"correlation"}}
+	if f.uiLocales != "" {
+		q.Set("ui_locales", f.uiLocales)
+	}
+	return q
+}
 func (f *publicCredentialFixture) start(t *testing.T) (string, *http.Cookie) {
 	t.Helper()
-	q := url.Values{"response_type": {"code"}, "client_id": {f.clientID}, "redirect_uri": {f.callback()}, "scope": {"facts:read"}, "resource": {"https://workspace.example.test/"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(strings.Repeat("A", 43))}, "code_challenge_method": {"S256"}, "state": {"correlation"}}
-	r := httptest.NewRequest("GET", "/oauth/credentials/authorize?"+q.Encode(), nil)
+	r := httptest.NewRequest("GET", "/oauth/credentials/authorize?"+f.authorizeQuery().Encode(), nil)
 	r.TLS = f.tls
 	w := httptest.NewRecorder()
 	f.u.publicAuthorize(w, r)
@@ -240,9 +247,13 @@ func TestPublicOAuthDCRSharesProtectedAdmissionPG(t *testing.T) {
 		t.Fatal(first.Code, first.Body)
 	}
 	var out store.OAuthClient
-	if json.Unmarshal(first.Body.Bytes(), &out) != nil || !strings.HasPrefix(out.ClientID, "dcr_") {
+	if json.Unmarshal(first.Body.Bytes(), &out) != nil || !strings.HasPrefix(out.ClientID, "dcr_") || len(out.RedirectURIs) != 1 {
 		t.Fatal("DCR missing")
 	}
+	f.clientID = out.ClientID
+	f.callbackURI = out.RedirectURIs[0]
+	f.uiLocales = "ru-RU"
+	f.start(t)
 	for range 49 {
 		if w := register(); w.Code != 201 {
 			t.Fatal("admission too early", w.Code)
@@ -302,7 +313,17 @@ func TestPublicOAuthCannotSubstituteProfileOrExpandRequestPG(t *testing.T) {
 }
 func TestPublicOAuthRejectsAmbiguousAuthorizeInputPG(t *testing.T) {
 	f := newPublicCredentialFixture(t)
-	for _, query := range []string{"response_type=code&resource=https%3A%2F%2Funknown.test", "response_type=code&response_type=code", "response_type=code&resource=https%3A%2F%2Fworkspace.example.test&scope=facts%3Aread&scope=documents%3Aread", "response_type=code&client_secret=forbidden"} {
+	f.uiLocales = "ru-RU en"
+	valid := f.authorizeQuery().Encode()
+	for _, query := range []string{
+		valid + "&ui_locales=en",
+		valid + "&unrecognized=value",
+		valid + strings.Repeat("x", 4097),
+		"response_type=code&resource=https%3A%2F%2Funknown.test",
+		"response_type=code&response_type=code",
+		"response_type=code&resource=https%3A%2F%2Fworkspace.example.test&scope=facts%3Aread&scope=documents%3Aread",
+		"response_type=code&client_secret=forbidden",
+	} {
 		r := httptest.NewRequest("GET", "/oauth/credentials/authorize?"+query, nil)
 		r.TLS = f.tls
 		w := httptest.NewRecorder()

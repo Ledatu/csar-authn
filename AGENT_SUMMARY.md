@@ -1,3 +1,10 @@
+## Public OAuth locale hint
+
+The public authorization endpoint accepts one optional ui_locales hint within
+the existing query size limit. It is discarded before consent and never enters
+the client binding, callback or token request. Duplicate and unknown parameters
+remain invalid.
+
 ## Owner-scoped OAuth caller reuse and archival
 
 Automatic OAuth approvals reuse an owner/client_id relationship under the existing
