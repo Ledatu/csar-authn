@@ -1,3 +1,5 @@
+GET /auth/me includes created_at in UTC (RFC 3339) from the current account when known. It survives session renewal and is independent of provider linking.
+
 ## Public OAuth locale hint
 
 The public authorization endpoint accepts one optional ui_locales hint within

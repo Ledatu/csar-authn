@@ -251,10 +251,11 @@ func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type meResponse struct {
-		ID          string `json:"id"`
-		Email       string `json:"email,omitempty"`
-		Phone       string `json:"phone,omitempty"`
-		DisplayName string `json:"display_name"`
+		CreatedAt   time.Time `json:"created_at,omitzero"`
+		ID          string    `json:"id"`
+		Email       string    `json:"email,omitempty"`
+		Phone       string    `json:"phone,omitempty"`
+		DisplayName string    `json:"display_name"`
 
 		PasskeysCount  int                      `json:"passkeys_count"`
 		Accounts       []linkedAccount          `json:"linked_accounts,omitempty"`
@@ -263,6 +264,7 @@ func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := meResponse{
+		CreatedAt:   user.CreatedAt.UTC(),
 		ID:          user.ID.String(),
 		Email:       user.Email,
 		Phone:       user.Phone,
